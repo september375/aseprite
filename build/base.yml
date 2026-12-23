@@ -1,0 +1,282 @@
+# Place in .github/workflows/ on your default branch. Run manually from Actions.
+# The sidebar shows the default. Each run uses the exact release tag you enter.
+# Personal builds only. Downloads are uploaded only in a private repository.
+name: Aseprite (default v1.3.18.7)
+run-name: Aseprite ${{ inputs.tag }} · ${{ inputs.platform }} · Run ${{ github.run_number }}
+
+"on":
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Target platform
+        type: choice
+        options:
+          - Windows x64
+          - Linux x64
+          - Both
+        default: Windows x64
+        required: true
+      tag:
+        description: Aseprite stable release tag including the leading v
+        type: string
+        default: 'v1.3.18.7'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Aseprite ${{ inputs.tag }} · ${{ matrix.os }} x64
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.platform == 'Both' && '["Windows","Linux"]' || inputs.platform == 'Linux x64' && '["Linux"]' || '["Windows"]') }}
+    runs-on: ${{ matrix.os == 'Windows' && 'windows-2022' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    env:
+      TAG: ${{ inputs.tag }}
+      PACKAGE: Aseprite-${{ inputs.tag }}-${{ matrix.os }}-x64
+      PYTHONUTF8: '1'
+
+    steps:
+      - name: Check release tag · ${{ inputs.tag }}
+        shell: python
+        run: |
+          import os, re
+          tag = os.environ["TAG"]
+          if not re.fullmatch(r"v[0-9]{1,5}(?:\.[0-9]{1,5}){2,3}", tag):
+              raise SystemExit("Enter a stable tag such as v1.3.18.7, including the v.")
+          version = tag[1:]
+          if any(int(n) > 65535 or str(int(n)) != n for n in version.split(".")):
+              raise SystemExit("Use numeric components from 0 to 65535 without leading zeros.")
+          print("Building", os.environ["PACKAGE"])
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
+              print(f"VERSION={version}", file=out)
+
+      - name: Get Aseprite ${{ inputs.tag }} and submodules
+        uses: actions/checkout@v7
+        with:
+          repository: aseprite/aseprite
+          ref: refs/tags/${{ inputs.tag }}
+          path: source
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set app and file versions · ${{ inputs.tag }}
+        shell: python
+        run: |
+          import os, re, subprocess
+          from pathlib import Path
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG"]
+          def commit(ref):
+              return subprocess.check_output(
+                  ["git", "-C", "source", "rev-parse", ref + "^{commit}"], text=True
+              ).strip()
+          if commit("HEAD") != commit("refs/tags/" + tag):
+              raise SystemExit("Checkout did not match the requested release tag.")
+
+          # Keep the app title, About dialog and CLI aligned with the selected release.
+          def replace_one(text, pattern, value):
+              updated, count = re.subn(pattern, lambda m: m[1] + value, text, flags=re.M)
+              if count != 1:
+                  raise SystemExit(f"Unexpected version layout for {tag} in {path}")
+              return updated
+
+          path = Path("source/src/ver/CMakeLists.txt")
+          content = replace_one(path.read_text(encoding="utf-8"),
+                                r'^(set\(VERSION\s+")[^"]+(?="\))', version)
+          path.write_text(content, encoding="utf-8")
+
+          if os.environ["RUNNER_OS"] == "Windows":
+              # Win32 keeps numeric and display versions in separate fields.
+              path = Path("source/src/main/win/resources_win32.rc")
+              rc = path.read_text(encoding="utf-8")
+              nums = version.split(".")
+              numeric = ",".join(nums + ["0"] * (4 - len(nums)))
+              for field in ("FILEVERSION", "PRODUCTVERSION"):
+                  rc = replace_one(rc, rf'^([ \t]*{field}[ \t]+)[0-9, \t]+$', numeric)
+              for field, value in {
+                  "FileVersion": version, "ProductVersion": version,
+                  "FileDescription": "Aseprite " + tag + " (personal build)",
+                  "OriginalFilename": os.environ["PACKAGE"] + ".exe",
+              }.items():
+                  rc = replace_one(rc, rf'^( *VALUE\s+"{field}",\s*")[^"]*', value)
+              path.write_text(rc, encoding="utf-8")
+          print(f"Aseprite {tag} at {commit('HEAD')}")
+
+      - name: Set up MSVC x64 · ${{ inputs.tag }}
+        if: runner.os == 'Windows'
+        uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: x64
+
+      - name: Install Linux dependencies · ${{ inputs.tag }}
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            g++ clang cmake ninja-build unzip pkg-config xvfb xauth \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libgl1-mesa-dev libfontconfig1-dev libpixman-1-dev \
+            libfreetype6-dev libharfbuzz-dev zlib1g-dev
+
+      - name: Download matching Skia · ${{ inputs.tag }}
+        shell: python
+        run: |
+          import os, subprocess, zipfile
+          from pathlib import Path
+          system = os.environ["RUNNER_OS"]
+          skia = Path("source/laf/misc/skia-tag.txt").read_text().strip()
+          asset = f"Skia-{system}-Release-x64.zip"
+          url = f"https://github.com/aseprite/skia/releases/download/{skia}/{asset}"
+          print(f"Aseprite {os.environ['TAG']} · Skia {skia} · {asset}", flush=True)
+          subprocess.run(["curl", "-fsSL", "--retry", "4", "--retry-all-errors",
+                          "-o", "skia.zip", url], check=True)
+          if system == "Windows":
+              with zipfile.ZipFile("skia.zip") as archive:
+                  archive.extractall("skia")
+          else:
+              subprocess.run(["unzip", "-q", "skia.zip", "-d", "skia"], check=True)
+
+      - name: Compile Aseprite ${{ inputs.tag }} · ${{ matrix.os }} x64
+        shell: python
+        run: |
+          import os, subprocess
+          from pathlib import Path
+          windows = os.environ["RUNNER_OS"] == "Windows"
+          root = Path("skia").resolve()
+          libs = root / "out/Release-x64"
+          lib = libs / ("skia.lib" if windows else "libskia.a")
+          if not lib.is_file():
+              raise SystemExit(f"Missing Skia library at {lib}")
+          args = [
+              "cmake", "-S", "source", "-B", "build", "-G", "Ninja",
+              "-DCMAKE_BUILD_TYPE=Release", "-DUPDATE_VERSION_WITH_GIT=OFF",
+              "-DENABLE_SCRIPTING=ON", "-DENABLE_TESTS=OFF", "-DENABLE_CCACHE=OFF",
+              "-DLAF_BACKEND=skia", f"-DSKIA_DIR={root.as_posix()}",
+              f"-DSKIA_LIBRARY_DIR={libs.as_posix()}", f"-DSKIA_LIBRARY={lib.as_posix()}",
+          ]
+          if windows:
+              args += ["-DCMAKE_C_COMPILER=cl", "-DCMAKE_CXX_COMPILER=cl"]
+          else:
+              args += ["-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
+                       "-DCMAKE_CXX_FLAGS=-stdlib=libstdc++",
+                       "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libstdc++"]
+          subprocess.run(args, check=True)
+          header = Path("build/src/ver/generated_version.h").read_text()
+          if f'#define VERSION "{os.environ["VERSION"]}"' not in header:
+              raise SystemExit("Generated app version differs from the selected tag.")
+          subprocess.run(["cmake", "--build", "build", "--target", "aseprite",
+                          "--parallel", "2"], check=True)
+
+      - name: Verify Windows file properties · ${{ inputs.tag }}
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $info = (Get-Item -LiteralPath 'build/bin/aseprite.exe').VersionInfo
+          $parts = @($env:VERSION.Split('.'))
+          if ($parts.Count -eq 3) { $parts += '0' }
+          $file = $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart
+          $product = $info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart, $info.ProductPrivatePart
+          if ($info.FileVersion -ne $env:VERSION -or $info.ProductVersion -ne $env:VERSION -or
+              ($file -join '.') -ne ($parts -join '.') -or ($product -join '.') -ne ($parts -join '.')) {
+            throw "Windows file properties do not match $env:TAG"
+          }
+          Write-Host "File and product versions verified for Aseprite $env:TAG"
+
+      - name: Test and package Aseprite ${{ inputs.tag }} · ${{ matrix.os }} x64
+        id: package
+        shell: python
+        run: |
+          import hashlib, os, shutil, subprocess
+          from pathlib import Path
+          name, tag = os.environ["PACKAGE"], os.environ["TAG"]
+          system = os.environ["RUNNER_OS"]
+          windows = system == "Windows"
+          suffix = ".exe" if windows else ""
+          src = Path("build/bin")
+          folder = Path("dist") / name
+          folder.mkdir(parents=True)
+          exe = folder / (name + suffix)
+          shutil.copy2(src / ("aseprite" + suffix), exe)
+          shutil.copytree(src / "data", folder / "data", ignore=shutil.ignore_patterns(".git"))
+          for lib in src.glob("*.dll" if windows else "*.so*"):
+              if lib.is_file():
+                  shutil.copy2(lib, folder)
+          if not (folder / "data/strings/en.ini").is_file():
+              raise SystemExit("Missing Aseprite data files.")
+          shutil.copy2("source/EULA.txt", folder)
+
+          cmd = [str(exe.resolve()), "--version"]
+          if not windows:
+              exe.chmod(0o755)
+              cmd = ["xvfb-run", "-a"] + cmd
+          result = subprocess.run(cmd, text=True, capture_output=True, timeout=60)
+          print(result.stdout, result.stderr, sep="\n")
+          result.check_returncode()
+          if "Aseprite " + os.environ["VERSION"] not in result.stdout.splitlines():
+              raise SystemExit(f"Packaged executable did not report {tag}.")
+
+          commit = subprocess.check_output(["git", "-C", "source", "rev-parse", "HEAD"],
+                                           text=True).strip()
+          skia = Path("source/laf/misc/skia-tag.txt").read_text().strip()
+          details = (
+              f"Aseprite {tag} | {system} x64 | Personal build\n"
+              f"Executable: {exe.name}\n"
+              f"Source: https://github.com/aseprite/aseprite/tree/{commit}\n"
+              f"Skia: {skia}\n"
+              f"Build: {os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
+              f"/actions/runs/{os.environ['GITHUB_RUN_ID']}\n"
+          )
+          (folder / "VERSION.txt").write_text(details, encoding="utf-8")
+          path = Path(shutil.make_archive(name, "zip" if windows else "gztar",
+                                          root_dir="dist", base_dir=name))
+          with path.open("rb") as archive:
+              digest = hashlib.file_digest(archive, "sha256").hexdigest()
+          print(details, path.name, digest, sep="\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print(f"archive={path.name}", file=out)
+              print(f"executable={exe.name}", file=out)
+              print(f"sha256={digest}", file=out)
+              print(f"commit={commit}", file=out)
+              print(f"skia={skia}", file=out)
+
+      # Upload the original ZIP or tar.gz directly, without another ZIP around it.
+      - name: Upload ${{ steps.package.outputs.archive }}
+        if: github.event.repository.private == true
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.package.outputs.archive }}
+          path: ${{ steps.package.outputs.archive }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+      - name: Build summary · Aseprite ${{ inputs.tag }} · ${{ matrix.os }} x64
+        shell: python
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          EXE: ${{ steps.package.outputs.executable }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+          COMMIT: ${{ steps.package.outputs.commit }}
+          SKIA: ${{ steps.package.outputs.skia }}
+          DOWNLOAD: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          import os
+          e = os.environ
+          with open(e["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              print(f"## Aseprite {e['TAG']} · {e['RUNNER_OS']} x64\n", file=out)
+              if e.get("DOWNLOAD"):
+                  print(f"[{e['ARCHIVE']}]({e['DOWNLOAD']})\n", file=out)
+                  print(f"Extract the whole archive and run `{e['EXE']}`.\n", file=out)
+              else:
+                  print("Build verified. Run in a private repository to save a personal download.\n", file=out)
+              print(f"Verified CLI version **{e['VERSION']}** · Skia {e['SKIA']}\n", file=out)
+              print(f"[Source {e['COMMIT'][:12]}](https://github.com/aseprite/aseprite/tree/{e['COMMIT']})\n", file=out)
+              print(f"SHA-256 `{e['SHA256']}`", file=out)

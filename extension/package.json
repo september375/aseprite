@@ -1,0 +1,10 @@
+{
+  "name": "shadow-pixel-tools",
+  "displayName": "Shadow Edition Tools",
+  "version": "1.0.0",
+  "description": "Drawing, animation, game previews and Godot 4 export for Aseprite.",
+  "author": { "name": "Shadow" },
+  "publisher": "shadow",
+  "categories": ["Scripts"],
+  "contributes": { "scripts": [{ "path": "./shadow.lua" }] }
+}

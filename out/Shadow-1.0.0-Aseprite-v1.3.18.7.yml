@@ -1,0 +1,2169 @@
+# Place in .github/workflows/ on your default branch. Run manually from Actions.
+# The sidebar shows the default. Each run uses the exact release tag you enter.
+# Personal builds only. Downloads are uploaded only in a private repository.
+name: Shadow Edition 1.0.0 (Aseprite v1.3.18.7)
+run-name: Shadow 1.0.0 · Aseprite ${{ inputs.tag }} · ${{ inputs.platform }} · Run ${{ github.run_number }}
+
+"on":
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Target platform
+        type: choice
+        options:
+          - Windows x64
+          - Linux x64
+          - Both
+        default: Windows x64
+        required: true
+      tag:
+        description: Aseprite tag with leading v (patches target v1.3.18.7)
+        type: string
+        default: 'v1.3.18.7'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Shadow 1.0.0 · Aseprite ${{ inputs.tag }} · ${{ matrix.os }} x64
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.platform == 'Both' && '["Windows","Linux"]' || inputs.platform == 'Linux x64' && '["Linux"]' || '["Windows"]') }}
+    runs-on: ${{ matrix.os == 'Windows' && 'windows-2022' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    env:
+      TAG: ${{ inputs.tag }}
+      PACKAGE: Shadow-1.0.0-Aseprite-${{ inputs.tag }}-${{ matrix.os }}-x64
+      PYTHONUTF8: '1'
+
+    steps:
+      - name: Check release tag · ${{ inputs.tag }}
+        shell: python
+        run: |
+          import os, re
+          tag = os.environ["TAG"]
+          if not re.fullmatch(r"v[0-9]{1,5}(?:\.[0-9]{1,5}){2,3}", tag):
+              raise SystemExit("Enter a stable tag such as v1.3.18.7, including the v.")
+          version = tag[1:]
+          if any(int(n) > 65535 or str(int(n)) != n for n in version.split(".")):
+              raise SystemExit("Use numeric components from 0 to 65535 without leading zeros.")
+          print("Building", os.environ["PACKAGE"])
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
+              print(f"VERSION={version}", file=out)
+
+      - name: Get Aseprite ${{ inputs.tag }} and submodules
+        uses: actions/checkout@v7
+        with:
+          repository: aseprite/aseprite
+          ref: refs/tags/${{ inputs.tag }}
+          path: source
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set app and file versions · ${{ inputs.tag }}
+        shell: python
+        run: |
+          import os, re, subprocess
+          from pathlib import Path
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG"]
+          def commit(ref):
+              return subprocess.check_output(
+                  ["git", "-C", "source", "rev-parse", ref + "^{commit}"], text=True
+              ).strip()
+          if commit("HEAD") != commit("refs/tags/" + tag):
+              raise SystemExit("Checkout did not match the requested release tag.")
+
+          # Keep the app title, About dialog and CLI aligned with the selected release.
+          def replace_one(text, pattern, value):
+              updated, count = re.subn(pattern, lambda m: m[1] + value, text, flags=re.M)
+              if count != 1:
+                  raise SystemExit(f"Unexpected version layout for {tag} in {path}")
+              return updated
+
+          path = Path("source/src/ver/CMakeLists.txt")
+          content = replace_one(path.read_text(encoding="utf-8"),
+                                r'^(set\(VERSION\s+")[^"]+(?="\))', version)
+          path.write_text(content, encoding="utf-8")
+
+          if os.environ["RUNNER_OS"] == "Windows":
+              # Win32 keeps numeric and display versions in separate fields.
+              path = Path("source/src/main/win/resources_win32.rc")
+              rc = path.read_text(encoding="utf-8")
+              nums = version.split(".")
+              numeric = ",".join(nums + ["0"] * (4 - len(nums)))
+              for field in ("FILEVERSION", "PRODUCTVERSION"):
+                  rc = replace_one(rc, rf'^([ \t]*{field}[ \t]+)[0-9, \t]+$', numeric)
+              for field, value in {
+                  "FileVersion": version, "ProductVersion": version,
+                  "FileDescription": "Aseprite " + tag + " (Shadow Edition 1.0.0)",
+                  "OriginalFilename": os.environ["PACKAGE"] + ".exe",
+              }.items():
+                  rc = replace_one(rc, rf'^( *VALUE\s+"{field}",\s*")[^"]*', value)
+              path.write_text(rc, encoding="utf-8")
+          print(f"Aseprite {tag} at {commit('HEAD')}")
+
+      - name: Prepare Shadow 1.0.0 icons and manifest · ${{ inputs.tag }}
+        shell: python
+        run: |
+          from pathlib import Path
+          import base64
+          base=Path("shadow/build")
+          ext=Path("shadow/extension")
+          base.mkdir(parents=True, exist_ok=True)
+          ext.mkdir(parents=True, exist_ok=True)
+          (base/'ase128.png').write_bytes(base64.b64decode('''
+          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
+          4WIoPoJYYAAAAASUVORK5CYII=
+          '''))
+          (base/'ase16.png').write_bytes(base64.b64decode('''
+          iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAMAAAAoLQ9TAAAAolBMVEUNABsXBSglCjYYEypuLJKGNbF8K8F0KapHFG0pOkVkMnaQMsxoHLZaF6
+          M+DmocBDRlGppHIFyXKuFLEooyDE00EkQrCElVE4k1YGIRCx0eIjJcFpdXKnJ/sclv9egqFDkhLDZPn3mqaMuhiMZZjrESLUJJEnY2C1rYeva2
+          Sfc7DGdqGKpwQX+uRe4sCFPSgsCMbVf82XTJc7B6bUW9kEBYLFAb4dL9AAAAvklEQVQY0zWP2xaCIBBFB8RAwTBTybC0G5gW3f//18pL8zR7z1
+          pn1gGYBmH8X8EDwMSfUfbnAEIuormMMZrUgieJWKYZBCNjznHOhULBahQ+9QpYx7rcbAdTUVmvih2Q/eF4+vG6ZtrklpHmTKspozWdCRui5cgZ
+          jY29NNxY6fVvCBcpM/trJ1nZ36VSZsFYop2ad34fguPqdr4qt2y7SPs/wez98VSydTYXaTr0fL0/FnLnkJsKF9BaQNYN8AUVyA8E55LglwAAAA
+          BJRU5ErkJggg==
+          '''))
+          (base/'ase32.png').write_bytes(base64.b64decode('''
+          iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAvVBMVEUMABozE0MkDTRtKYyRRay2TPCSMNBUJWsuT0oUBCXVbfpkGrNWFZVbGK
+          Vfo54iMDmsWc16JMVJEYQoB0czEU8tCVQYDi6JN7A9IUpXKWJ1G7OKItgzC1esMfR6Kq0QAx5jF5pmGKWvTdacKehhGohKE3KEHNE+DXI4DGZD
+          r7xs7eJCDneaXrcdHR2tlc/DV/hVFIY+eF9z761cV4vGa73livnWhttMg3J6HcNYV0XJsJzJoVP9xk/923Geez896YWKAAACFElEQVQ4y5WSi7
+          KaMBCGI0gwQtUSCRriIQEjUbxwzhGr9fL+j9XFu850pt0ZmCXfn90l+RH672hAWH/HdtPBEO77euv8JnYbexD+j3dFq9MF3Ojhn54XBAGlPu6/
+          KoAj97o9DAli0QAh9qoZtjGPYw4K0UADaNHtkGdOepiPIKCJ/2GRBL1VSJrYG8mkr86KekTCXgq4Kc/GdaKziZdLg9h01rlthsfq8UxfPvtZ5h
+          fa6sxmdwXEPMsE6tan0VqQcVb0l8taceeDVQl1Pr8QWnyBqtTfS1BMp48JRoSGd4HVX1fz5Xz+ffsNxogsRRFeJhLS3VQr5+PB0ecvRHTMt3ws
+          ygkuzzyb6MdfEkhJvyjlBJbpYFOl4zHXb9fpji2aB0VOh5vK0VKZN26lgVKaCjasqlWkjCnqqt07bqZerJGU1rBqrxy/MCLUtQmSC2+m2NsKwk
+          3O58DjLaFEf9TD3a4RXKCQpMYYGzivuYrc5GbS1A+8mCJNQkMjJ1YW0WWQ+050tW7DRtbWR2yean3muRETY3IPr6LbMeCCsXV75EB9yUwQMK5M
+          AX2xfVFobsLd73XNfQKnERiaKXBvodLLHFgbsT8cN7CfMBEURUCJyrYUWdceNhGD4/F4wJIgA3dGKJyj4PzZsaf98bDfJRTsRWkoYMWIZ8HitD
+          jtBKUKchWGkiJBXz2/SBDhUpaQG6V4iP49/gAK4jpxNR9ISAAAAABJRU5ErkJggg==
+          '''))
+          (base/'ase64.png').write_bytes(base64.b64decode('''
+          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
+          '''))
+          (ext/'logo.png').write_bytes((base/'ase128.png').read_bytes())
+          (ext/'package.json').write_text(r'''{
+            "name": "shadow-pixel-tools",
+            "displayName": "Shadow Edition Tools",
+            "version": "1.0.0",
+            "description": "Drawing, animation, game previews and Godot 4 export for Aseprite.",
+            "author": { "name": "Shadow" },
+            "publisher": "shadow",
+            "categories": ["Scripts"],
+            "contributes": { "scripts": [{ "path": "./shadow.lua" }] }
+          }
+          ''',encoding='utf-8')
+
+      - name: Install drawing tools · ${{ inputs.tag }}
+        shell: python
+        run: |
+          from pathlib import Path
+          with Path('shadow/extension/shadow.lua').open('w',encoding='utf-8',newline='\n') as out:
+              out.write(r'''-- Shadow tools for Aseprite. All offsets in this file are in canvas pixels.
+          local S={version="1.0.0",tools={},windows={},timers={},prefs={}}
+          local pc=app.pixelColor
+          local abs,cos,sin,sqrt,floor,ceil,min,max=math.abs,math.cos,math.sin,math.sqrt,math.floor,math.ceil,math.min,math.max
+          local function round(n) return floor(n+0.5) end
+          local function clamp(n,a,b) return max(a,min(n,b)) end
+          local function byte(n) return clamp(round(n),0,255) end
+          local function rgba(r,g,b,a) return pc.rgba(byte(r),byte(g),byte(b),byte(a or 255)) end
+          local R,G,B,A=pc.rgbaR,pc.rgbaG,pc.rgbaB,pc.rgbaA
+          local function px(im,x,y)
+            if x<0 or y<0 or x>=im.width or y>=im.height then return 0 end
+            return im:getPixel(x,y)
+          end
+          local function put(im,x,y,c)
+            if x>=0 and y>=0 and x<im.width and y<im.height then im:drawPixel(x,y,c) end
+          end
+          local function ink(c) return rgba(c.red,c.green,c.blue,c.alpha) end
+          local function image(w,h) local im=Image(w,h,ColorMode.RGB) im:clear(0) return im end
+          local function mix(a,b,t) return a+(b-a)*t end
+          local function tint(p,k)
+            local target=k<0 and 0 or 255
+            return rgba(mix(R(p),target,abs(k)),mix(G(p),target,abs(k)),mix(B(p),target,abs(k)),A(p))
+          end
+          local function smooth(t) return t*t*(3-2*t) end
+          local function notify(text) app.alert{title="Shadow Edition",text=text} end
+          local function safe(fn)
+            return function(...)
+              local ok,err=pcall(fn,...)
+              if not ok then notify(tostring(err)) end
+            end
+          end
+          local function ask(title,spec,verb)
+            local d=Dialog{title=title}
+            for _,v in ipairs(spec) do
+              local id,label,def=v[1],v[2],v[3]
+              if id=="-" then d:label{text=label}
+              elseif type(def)=="boolean" then d:check{id=id,text=label,selected=def}
+              elseif type(def)=="number" then d:slider{id=id,label=label,min=v[4],max=v[5],value=def}
+              elseif id=="color" then d:color{id=id,label=label,color=def}
+              elseif type(def)=="table" then d:combobox{id=id,label=label,options=def,option=v[4] or def[1]}
+              else d:entry{id=id,label=label,text=def} end
+              d:newrow()
+            end
+            d:button{id="ok",text=verb or "Apply",focus=true}:button{text="Cancel"}:show()
+            if d.data.ok then return d.data end
+          end
+          local function doc(rgb)
+            local s=assert(app.sprite,"Open a sprite first.")
+            if rgb and s.colorMode~=ColorMode.RGB then error("Convert a copy to RGB in Sprite > Color Mode first.",0) end
+            return s
+          end
+          local function budget(w,h,n,mult)
+            if w*h*(n or 1)*(mult or 1)>(S.prefs.low and 2000000 or 12000000) then
+              error("This operation would create too many pixels. Reduce the canvas or frame count.",0)
+            end
+          end
+          local function frameNo() return app.frame and app.frame.frameNumber or 1 end
+          local function render(s,i)
+            local im=image(s.width,s.height)
+            im:drawSprite(s,i or frameNo(),Point(0,0))
+            return im
+          end
+          local function active()
+            local s=doc(true)
+            local c=assert(app.cel,"Pick a painted cel on the timeline.")
+            assert(app.layer.isImage and not app.layer.isTilemap and not app.layer.isReference,"Select a regular image layer.")
+            budget(s.width,s.height)
+            local im=image(s.width,s.height)
+            im:drawImage(c.image,c.position)
+            return s,im,c
+          end
+          local function addLayer(s,im,title)
+            local i=frameNo()
+            app.transaction(title,function()
+              local l=s:newLayer()
+              l.name=title
+              s:newCel(l,i,im,Point(0,0))
+              app.layer=l
+            end)
+            app.refresh()
+          end
+          local function replace(c,im,title)
+            assert(c.layer.isEditable and not c.layer.isBackground,"Use an unlocked, transparent image layer.")
+            for _,other in ipairs(c.layer.cels) do
+              assert(other.frameNumber==c.frameNumber or other.image.id~=c.image.id,
+                "Unlink this cel before editing it to avoid changing other frames.")
+            end
+            assert(c.position.x>=0 and c.position.y>=0 and c.position.x+c.image.width<=im.width and
+              c.position.y+c.image.height<=im.height,"Cel extends outside the canvas. Enlarge the canvas before applying.")
+            app.transaction(title,function() c.image=im c.position=Point(0,0) end)
+            app.refresh()
+          end
+          -- Output generators open a separate untitled document. Frames are produced lazily.
+          local function output(title,w,h,n,make,seconds)
+            budget(w,h,n)
+            local s=Sprite(w,h,ColorMode.RGB)
+            local l=s.layers[1]
+            app.transaction(title,function()
+              l.name=title
+              for i=1,n do
+                if i>1 then s:newEmptyFrame() end
+                local im=make(i)
+                local c=l:cel(i)
+                if c then c.image=im c.position=Point(0,0) else s:newCel(l,i,im,Point(0,0)) end
+                s.frames[i].duration=type(seconds)=="function" and seconds(i) or seconds or .1
+                if S.prefs.low and i%4==0 then collectgarbage("step",100) end
+              end
+              if n>1 then local tag=s:newTag(1,n) tag.name=title end
+            end)
+            app.frame=1
+            app.refresh()
+            return s
+          end
+          local function single(name,im) return output(name,im.width,im.height,1,function() return im end) end
+          local function line(im,x,y,u,v,col)
+            local count=max(1,ceil(max(abs(u-x),abs(v-y))))
+            for i=0,count do put(im,round(mix(x,u,i/count)),round(mix(y,v,i/count)),col) end
+          end
+          local function register(id,name,group,fn)
+            S.tools[#S.tools+1]={id="Shadow"..id,name=name,group=group,run=safe(fn)}
+          end
+          local function guardsize(s) budget(s.width,s.height) end
+          local function stop(key)
+            local t=S.timers[key]
+            if t then t:stop() S.timers[key]=nil end
+          end
+          local function later(key,seconds,callback)
+            stop(key)
+            local t=Timer{interval=seconds,ontick=function()
+              local ok,err=pcall(callback)
+              if not ok then stop(key) print("Shadow: "..tostring(err)) end
+            end}
+            S.timers[key]=t t:start()
+          end
+          local function close(key)
+            stop(key)
+            if S.windows[key] then S.windows[key]:close() S.windows[key]=nil end
+          end
+          local function window(key,title,finish)
+            close(key)
+            local d
+            d=Dialog{title=title,onclose=function()
+              stop(key) S.windows[key]=nil
+              if finish then finish() end
+            end}
+            S.windows[key]=d
+            return d
+          end
+          local function draw(gc,im,x,y,w,h)
+            gc:drawImage(im,0,0,im.width,im.height,x,y,w,h)
+          end
+          local function fill(gc,col,x,y,w,h)
+            gc.color=col gc:fillRect(Rectangle(x,y,w,h))
+          end
+          local function color(r,g,b) return Color{r=r,g=g,b=b,a=255} end
+          local bg=color(24,23,35)
+          local mint=color(102,235,190)
+          local violet=color(184,148,255)
+          local white=color(241,239,252)
+          local function saveText(path,str)
+            local f,err=io.open(path,"wb")
+            assert(f,err or "File access denied")
+            local ok,msg=f:write(str) f:close() assert(ok,msg)
+          end
+          local function filePicker(title,name,ext)
+            local d=Dialog{title=title}
+            d:file{id="path",label="Save as",title=title,save=true,filename=name,filetypes={ext}}
+             :newrow():button{id="ok",text="Export"}:button{text="Cancel"}:show()
+            if d.data.ok and d.data.path~="" then return d.data.path end
+          end
+          local function approve(paths)
+            local files={}
+            for _,p in ipairs(paths) do if app.fs.isFile(p) then files[#files+1]=app.fs.fileName(p) end end
+            if #files==0 then return true end
+            return app.alert{title="Replace existing files?",text=files,buttons={"Replace","Cancel"}}==1
+          end
+          S.render=render
+          S.output=output
+          do
+          local dirs={{0,-1},{1,0},{0,1},{-1,0},{1,-1},{1,1},{-1,1},{-1,-1}}
+          function S.outline(im,r,mode,diagonal,col)
+            local w,h=im.width,im.height
+            local out=image(w,h)
+            local cur=im
+            -- Grow each side a pixel at a time to avoid a quadratic radius kernel.
+            for _,inside in ipairs({true,false}) do
+              if mode=="Both" or inside==(mode=="Inner") then
+                cur=im
+                for k=1,r do
+                  local tmp=cur:clone()
+                  for y=0,h-1 do for x=0,w-1 do
+                    if (A(px(cur,x,y))>0)==inside then
+                      for j=1,diagonal and 8 or 4 do
+                        local v=dirs[j]
+                        if (A(px(cur,x+v[1],y+v[2]))>0)~=inside then
+                          tmp:drawPixel(x,y,inside and 0 or 0xffffffff)
+                          out:drawPixel(x,y,col)
+                          break
+                        end
+                      end
+                    end
+                  end end
+                  cur=tmp
+                end
+              end
+            end
+            return out
+          end
+          register("Outline","Smart outline","Draw",function()
+            local s,im=active()
+            local o=ask("Smart outline",{{"mode","Side",{"Outer","Inner","Both"}},{"r","Width",1,1,8},
+              {"diag","Square corners",false},{"color","Ink",app.fgColor},{"-","Outer strokes need empty canvas around the cel."}},"New layer")
+            if o then addLayer(s,S.outline(im,o.r,o.mode,o.diag,ink(o.color)),"Outline") end
+          end)
+          function S.shade(im,dx,dy,depth,strength)
+            local out=im:clone()
+            for y=0,im.height-1 do for x=0,im.width-1 do
+              local p=px(im,x,y)
+              if A(p)>0 then
+                local function edge(d)
+                  for i=1,depth do
+                    if A(px(im,x+dx*i*d,y+dy*i*d))==0 then return (depth-i+1)/depth end
+                  end
+                  return 0
+                end
+                local k=strength*(edge(1)-edge(-1))
+                out:drawPixel(x,y,tint(p,k))
+              end
+            end end
+            return out
+          end
+          register("Shade","Auto shading","Draw",function()
+            local s,im,c=active()
+            local options={"Top left","Top","Top right","Right","Bottom right","Bottom","Bottom left","Left"}
+            local o=ask("Directional shading",{{"dir","Light from",options},{"depth","Depth",2,1,16},{"k","Strength %",35,1,95}},"Shade cel")
+            if not o then return end
+            for i,name in ipairs(options) do if name==o.dir then
+              local a=math.rad(-135+(i-1)*45)
+              replace(c,S.shade(im,round(cos(a)),round(sin(a)),o.depth,o.k/100),"Shade cel")
+            end end
+          end)
+          function S.cleanup(im,remove,gaps,corners)
+            local fix,mark=im:clone(),image(im.width,im.height)
+            local total=0
+            for y=0,im.height-1 do for x=0,im.width-1 do
+              local p=px(im,x,y)
+              local q,n={},0
+              for i,v in ipairs(dirs) do
+                q[i]=px(im,x+v[1],y+v[2])
+                if A(q[i])>0 then n=n+1 end
+              end
+              local new,flag
+              if remove and A(p)>0 and n==0 then new,flag=0,rgba(255,60,103)
+              elseif gaps and A(p)==0 then
+                for i=1,2 do
+                  if A(q[i])>0 and q[i]==q[i+2] then new,flag=q[i],rgba(71,255,223) break end
+                end
+              elseif corners and A(p)>0 and n==2 then
+                for i=1,4 do
+                  if q[i]==p and q[i%4+1]==p then new,flag=0,rgba(255,200,44) break end
+                end
+              end
+              if new then total=total+1 fix:drawPixel(x,y,new) mark:drawPixel(x,y,flag) end
+            end end
+            return fix,mark,total
+          end
+          register("Clean","Pixel cleanup","Draw",function()
+            local s,im,c=active()
+            local o=ask("Pixel cleanup",{{"dots","Red   /   isolated pixels",true},{"gaps","Mint   /   one-pixel gaps",true},
+              {"corners","Gold   /   stair-step corners",true},{"mode","Action",{"Mark on a new layer","Fix active cel"}}})
+            if not o then return end
+            local fixed,mark,total=S.cleanup(im,o.dots,o.gaps,o.corners)
+            if total==0 then return notify("No matching pixels found.") end
+            if o.mode=="Fix active cel" then
+              if app.alert{title="Pixel cleanup",text="Change "..total.." candidate pixels?",buttons={"Fix","Cancel"}}==1 then replace(c,fixed,"Clean cel") end
+            else addLayer(s,mark,"Review "..total.." pixels") end
+          end)
+          register("Palette","Palette ramps","Draw",function()
+            local s=doc(true)
+            local o=ask("Palette ramps",{{"color","Seed",app.fgColor},{"n","Colors per ramp",5,3,12},
+              {"mode","Harmony",{"Complement","Analogous","Triad","Single"}},{"shift","Hue drift",16,0,45}},"Append")
+            if not o then return end
+            local offsets=({Complement={0,180},Analogous={0,-30,30},Triad={0,120,240},Single={0}})[o.mode]
+            local pal=Palette(s.palettes[1])
+            local ix=#pal
+            assert(ix+o.n*#offsets<=4096,"Palette too large to append.")
+            pal:resize(ix+o.n*#offsets)
+            for _,delta in ipairs(offsets) do
+              for i=0,o.n-1 do
+                local t=i/(o.n-1)*2-1
+                local seed=o.color
+                local h=(seed.hsvHue+delta-t*o.shift)%360
+                local v=clamp(seed.hsvValue+t*(t<0 and .55 or .44),.05,1)
+                local sat=clamp(seed.hsvSaturation-t*.22,0,1)
+                pal:setColor(ix,Color{h=h,s=sat,v=v,a=255}) ix=ix+1
+              end
+            end
+            app.transaction("Add palette ramps",function() s:setPalette(pal) end)
+          end)
+          function S.guides(w,h,mode,step,horizon,vanish,col)
+            local out=image(w,h)
+            local function ray(x,y,X,Y) line(out,x,y,X,Y,col) end
+            if mode=="Isometric 2:1" then
+              for y=-w,h+w,step do
+                ray(0,y,w,y+w/2) ray(0,y,w,y-w/2)
+              end
+            else
+              local y=round((h-1)*horizon/100)
+              local x=round((w-1)*vanish/100)
+              ray(0,y,w-1,y)
+              for _,vx in ipairs(mode=="One point" and {x} or {x,w-1-x}) do
+                for j=0,w-1,step do ray(vx,y,j,h-1) ray(vx,y,j,0) end
+              end
+            end
+            return out
+          end
+          register("Guides","Perspective guides","Draw",function()
+            local s=doc(true) guardsize(s)
+            local o=ask("Guide layer",{{"mode","Grid",{"Isometric 2:1","One point","Two point"}},{"step","Spacing",8,2,96},
+              {"h","Horizon %",40,0,100},{"x","Vanishing point %",20,0,100},{"color","Lines",mint}},"New layer")
+            if o then
+              local c=o.color
+              addLayer(s,S.guides(s.width,s.height,o.mode,o.step,o.h,o.x,rgba(c.red,c.green,c.blue,110)),"Guides - hide before export")
+            end
+          end)
+          -- Scale2x corner rules. Sample the four virtual subpixels and vote without adding colors.
+          function S.rotate(im,degrees)
+            local a=math.rad(degrees)
+            local u,v=cos(a),sin(a)
+            local w,h=im.width,im.height
+            local W=ceil(abs(w*u)+abs(h*v)-1e-8)
+            local H=ceil(abs(w*v)+abs(h*u)-1e-8)
+            budget(W,H)
+            local out=image(W,H)
+            local function sample(x,y)
+              local sx,sy=floor(x),floor(y)
+              local p=px(im,sx,sy)
+              local b,l,r,d=px(im,sx,sy-1),px(im,sx-1,sy),px(im,sx+1,sy),px(im,sx,sy+1)
+              if b~=d and l~=r then
+                local i=x-sx<.5 and l or r
+                local j=y-sy<.5 and b or d
+                if i==j then return i end
+              end
+              return p
+            end
+            for y=0,H-1 do for x=0,W-1 do
+              local X,Y=x+.5-W/2,y+.5-H/2
+              local sx,sy=X*u+Y*v+w/2,-X*v+Y*u+h/2
+              local best=px(im,floor(sx),floor(sy))
+              if degrees%90~=0 then
+                local counts={[best]=1}
+                for dy=-.25,.25,.5 do for dx=-.25,.25,.5 do
+                  local q=sample(sx+dx*u+dy*v,sy-dx*v+dy*u)
+                  counts[q]=(counts[q] or 0)+1
+                  if counts[q]>counts[best] then best=q end
+                end end
+              end
+              out:drawPixel(x,y,best)
+            end end
+            return out
+          end
+          register("Rotate","Pixel rotation","Draw",function()
+            local s,im=active()
+            local o=ask("Palette-preserving rotation",{{"angle","Clockwise",45,-180,180}},"Rotate copy")
+            if o then single("Rotation",S.rotate(im,o.angle)) end
+          end)
+          end
+          ''')
+
+      - name: Install Godot and terrain tools · ${{ inputs.tag }}
+        shell: python
+        run: |
+          from pathlib import Path
+          with Path('shadow/extension/shadow.lua').open('a',encoding='utf-8',newline='\n') as out:
+              out.write(r'''do
+          function S.normal(im,strength,height,flip,wrap)
+            local out=image(im.width,im.height)
+            local function z(x,y)
+              if wrap then x=x%im.width y=y%im.height end
+              local p=px(im,x,y)
+              if height=="Alpha" then return A(p)/255 end
+              return (.2126*R(p)+.7152*G(p)+.0722*B(p))*A(p)/65025
+            end
+            for y=0,im.height-1 do for x=0,im.width-1 do
+              local a,b,c=z(x-1,y-1),z(x,y-1),z(x+1,y-1)
+              local d,e=z(x-1,y),z(x+1,y)
+              local f,g,h=z(x-1,y+1),z(x,y+1),z(x+1,y+1)
+              local dx=(a+2*d+f-c-2*e-h)*strength/8
+              local dy=(f+2*g+h-a-2*b-c)*strength/8*(flip and -1 or 1)
+              local m=127.5/sqrt(dx*dx+dy*dy+1)
+              out:drawPixel(x,y,rgba(127.5+dx*m,127.5+dy*m,127.5+m,255))
+            end end
+            return out
+          end
+          register("Normals","Normal map","Game",function()
+            local s=doc() guardsize(s)
+            local o=ask("Normal map",{{"z","Height",{"Luminance","Alpha"}},{"k","Relief",4,1,32},
+              {"flip","Invert green channel",false},{"wrap","Wrap tile edges",false}},"New sprite")
+            if o then single("Normal",S.normal(render(s),o.k,o.z,o.flip,o.wrap)) end
+          end)
+          -- Clockwise bits N NE E SE S SW W NW. A diagonal requires both adjoining sides.
+          S.masks={}
+          for m=0,255 do
+            local ok=true
+            for k=1,7,2 do
+              if m&(1<<k)~=0 and (m&(1<<(k-1))==0 or m&(1<<((k+1)%8))==0) then ok=false end
+            end
+            if ok then S.masks[#S.masks+1]=m end
+          end
+          assert(#S.masks==47)
+          function S.tiles(src,t,manual,n,edge)
+            assert(t>=4 and t%2==0 and src.width==(manual and t*5 or t) and src.height==t,
+              "Use one even square tile or a strip of five even square tiles.")
+            budget(8*t,6*t)
+            local atlas=image(8*t,6*t)
+            for i,m in ipairs(S.masks) do
+              local ox,oy=(i-1)%8*t,floor((i-1)/8)*t
+              for y=0,t-1 do for x=0,t-1 do
+                local left,top=x<t/2,y<t/2
+                local a=left and 64 or 4
+                local b=top and 1 or 16
+                local c=top and (left and 128 or 2) or (left and 32 or 8)
+                local ew,ns,diag=m&a~=0,m&b~=0,m&c~=0
+                local slot=not ew and (not ns and 3 or 1) or (not ns and 2 or (not diag and 4 or 0))
+                local p=px(src,x+(manual and t*slot or 0),y)
+                if not manual then
+                  local u,v=min(x,t-1-x),min(y,t-1-y)
+                  local border=(not ew and u<n) or (not ns and v<n) or
+                    (ew and ns and not diag and u*u+v*v<n*n)
+                  if not ew and not ns and u+v<n then p=0
+                  elseif border or (not ew and not ns and u+v<2*n) then p=edge end
+                end
+                atlas:drawPixel(ox+x,oy+y,p)
+              end end
+            end
+            return atlas
+          end
+          register("Tiles","47 terrain tiles","Game",function()
+            local s=doc()
+            local t=s.height
+            local o=ask("47 terrain tiles",{{"-","Use one square tile or five squares in a row."},
+              {"-","Strip order: fill, sides, top/bottom, outer, inner."},
+              {"n","Single tile border",1,1,max(2,floor(t/2))},{"color","Border",app.fgColor},
+              {"save","Also export PNG and neighbor mask JSON",false}},"Generate")
+            if not o then return end
+            local im=S.tiles(render(s),t,s.width==5*t,min(o.n,t/2),ink(o.color))
+            local a=single("47 terrain tiles",im)
+            a.gridBounds=Rectangle(0,0,t,t)
+            if o.save then
+              local p=filePicker("Terrain atlas","terrain.png","png")
+              if not p then return end
+              local meta=app.fs.filePathAndTitle(p)..".json"
+              if approve{p,meta} then
+                assert(im:saveAs(p),"PNG export failed")
+                saveText(meta,json.encode{tile_size=t,columns=8,rows=6,
+                  bits={"N","NE","E","SE","S","SW","W","NW"},masks=S.masks})
+              end
+            end
+          end)
+          end
+          do
+          local function boxes(s)
+            local str=s.properties.shadow_boxes_v1
+            local result={}
+            if str and str~="" then
+              local src=json.decode(str)
+              -- Aseprite exposes JSON arrays as userdata. Copy into mutable Lua tables.
+              if #src>0 then
+                for key,items in pairs(src) do
+                  local list={}
+                  for j=1,#items do
+                    local q=items[j]
+                    list[j]={x=q.x,y=q.y,w=q.w,h=q.h,type=q.type}
+                  end
+                  result[key]=list
+                end
+              end
+            end
+            return result
+          end
+          S.boxes=boxes
+          register("Boxes","Hitbox editor","Game",function()
+            local s=doc()
+            guardsize(s)
+            local i=frameNo()
+            local w,h=s.width,s.height
+            local zoom=min(12,256/w,170/h)
+            local W,H=round(w*zoom),round(h*zoom)
+            assert(W>0 and H>0,"Use a less extreme aspect ratio.")
+            local im=render(s,i)
+            local all=boxes(s)
+            local key="f"..i
+            local start,ghost
+            local d=Dialog{title="Hitboxes   /   drag to add"}
+            local function paintBox(g,q)
+              g.color=q.type=="attack" and color(255,89,127) or mint
+              g:strokeRect(Rectangle(round(q.x*zoom),round(q.y*zoom),max(1,round(q.w*zoom)),max(1,round(q.h*zoom))))
+            end
+            local function drag(e)
+              if not start then return end
+              local x,y=clamp(floor(e.x/zoom),0,w-1),clamp(floor(e.y/zoom),0,h-1)
+              ghost={x=min(start.x,x),y=min(start.y,y),w=abs(start.x-x)+1,h=abs(start.y-y)+1,type=d.data.kind}
+              d:repaint()
+            end
+            local function step(delta)
+              i=clamp(i+delta,1,#s.frames) key="f"..i
+              im=render(s,i) start=nil ghost=nil
+              d:modify{id="pos",text="Frame "..i.." / "..#s.frames} d:repaint()
+            end
+            d:label{id="pos",text="Frame "..i.." / "..#s.frames}
+             :button{text="<",onclick=function() step(-1) end}:button{text=">",onclick=function() step(1) end}
+             :newrow():combobox{id="kind",label="Type",options={"collision","attack"},option="collision"}
+             :newrow():canvas{width=W,height=H,autoscaling=true,onpaint=function(e)
+                local g=e.context fill(g,bg,0,0,W,H) draw(g,im,0,0,W,H)
+                for _,q in ipairs(all[key] or {}) do paintBox(g,q) end
+                if ghost then paintBox(g,ghost) end
+              end,onmousedown=function(e)
+                if e.x<W and e.y<H then start={x=floor(e.x/zoom),y=floor(e.y/zoom)} drag(e) end
+              end,onmousemove=drag,onmouseup=function(e)
+                if start then
+                  drag(e) all[key]=all[key] or {} table.insert(all[key],ghost)
+                  ghost=nil start=nil d:repaint()
+                end
+              end}:newrow():button{text="Undo box",onclick=function()
+                if all[key] and #all[key]>0 then table.remove(all[key]) end d:repaint()
+              end}:button{text="Copy previous",onclick=function()
+                if i>1 then all[key]={} for j,q in ipairs(all["f"..(i-1)] or {}) do all[key][j]=q end end
+                d:repaint()
+              end}:button{text="Clear",onclick=function() all[key]=nil d:repaint() end}
+              :newrow():button{id="ok",text="Save hitboxes"}:button{text="Cancel"}:show()
+            if d.data.ok then
+              for k,v in pairs(all) do if #v==0 then all[k]=nil end end
+              app.transaction("Save hitboxes",function() s.properties.shadow_boxes_v1=json.encode(all) end)
+            end
+          end)
+          function S.sequence(first,last,dir)
+            local rev=dir==AniDir.REVERSE or dir==AniDir.PING_PONG_REVERSE
+            local list={}
+            for i=first,last do list[#list+1]=rev and last+first-i or i end
+            if dir==AniDir.PING_PONG or dir==AniDir.PING_PONG_REVERSE then
+              for i=#list-1,2,-1 do list[#list+1]=list[i] end
+            end
+            return list
+          end
+          function S.animations(s)
+            local anims,used={},{}
+            for _,tag in ipairs(s.tags) do
+              local base=tag.name:gsub("[/\\:,%[%]%%]","_")
+              if base=="" then base="animation" end
+              local name,j=base,2
+              while used[name] do name=base.."_"..j j=j+1 end
+              used[name]=true
+              anims[#anims+1]={name=name,frames=S.sequence(tag.fromFrame.frameNumber,tag.toFrame.frameNumber,tag.aniDir),loop=tag.repeats~=1}
+            end
+            if #anims==0 then anims[1]={name="default",loop=true,frames=S.sequence(1,#s.frames,AniDir.FORWARD)} end
+            return anims
+          end
+          local function quote(s)
+            return '"'..s:gsub("\\","\\\\"):gsub('"','\\"'):gsub("\n","\\n"):gsub("\r","\\r")..'"'
+          end
+          function S.tres(s,path,cols,anims)
+            local lines={'[gd_resource type="SpriteFrames" load_steps='..(#s.frames+2)..' format=3]',
+              '[ext_resource type="Texture2D" path='..quote(path)..' id="1_sheet"]'}
+            for i=1,#s.frames do
+              local x,y=(i-1)%cols*s.width,floor((i-1)/cols)*s.height
+              lines[#lines+1]=('[sub_resource type="AtlasTexture" id="F%d"]\natlas = ExtResource("1_sheet")\nregion = Rect2(%d, %d, %d, %d)'):format(i,x,y,s.width,s.height)
+            end
+            local sequences={}
+            for _,anim in ipairs(anims) do
+              local items={}
+              for _,index in ipairs(anim.frames) do
+                local relative=string.format("%.6f",s.frames[index].duration*10):gsub(",",".")
+                items[#items+1]='{"duration": '..relative..', "texture": SubResource("F'..index..'")}'
+              end
+              sequences[#sequences+1]='{\n"frames": ['..table.concat(items,", ")..'],\n"loop": '..tostring(anim.loop)..',\n"name": &'..quote(anim.name)..',\n"speed": 10.0\n}'
+            end
+            lines[#lines+1]="[resource]\nanimations = ["..table.concat(sequences,", ").."]\n"
+            return table.concat(lines,"\n\n")
+          end
+          local function resourcePath(p)
+            local fs=app.fs
+            local parent=fs.filePath(p)
+            local sub=fs.fileName(p)
+            for i=1,64 do
+              if fs.isFile(fs.joinPath(parent,"project.godot")) then return "res://"..sub end
+              local up=fs.filePath(parent)
+              if not up or up=="" or up==parent then break end
+              sub=fs.fileName(parent).."/"..sub parent=up
+            end
+            error("Choose a folder inside a Godot project containing project.godot.",0)
+          end
+          function S.export(s,p,check)
+            local root=app.fs.filePathAndTitle(p)
+            local png,tres,meta=root..".png",root..".tres",root..".shadow.json"
+            local res=resourcePath(png)
+            if check and not approve{png,tres,meta} then return false end
+            local count,w,h=#s.frames,s.width,s.height
+            local cols=clamp(ceil(sqrt(count*h/w)),1,count)
+            local rows=ceil(count/cols)
+            budget(cols*w,rows*h)
+            assert(cols*w<=8192 and rows*h<=8192,"Split the sheet into smaller sprites.")
+            local atlas=image(w*cols,h*rows)
+            local anims=S.animations(s)
+            local info={source=s.filename,animations=anims,boxes=boxes(s),frame_width=w,frame_height=h,
+              columns=cols,durations_ms={},frame_origin="top left",frame_base=1}
+            for i=1,count do
+              atlas:drawImage(render(s,i),Point((i-1)%cols*w,floor((i-1)/cols)*h))
+              info.durations_ms[i]=round(s.frames[i].duration*1000)
+              if S.prefs.low then collectgarbage("step",80) end
+            end
+            local text=S.tres(s,res,cols,anims)
+            local data=json.encode(info)
+            assert(atlas:saveAs(png),"Sprite sheet write failed.")
+            saveText(meta,data) saveText(tres,text)
+            return true
+          end
+          register("Godot","Export to Godot 4","Game",function()
+            local s=doc()
+            local p=filePicker("Save in your Godot project",(s.filename~="" and app.fs.fileTitle(s.filename) or "sprite")..".tres","tres")
+            if p and S.export(s,p,true) then notify({"Exported a PNG, SpriteFrames and hitbox JSON.","In Godot, assign the .tres to AnimatedSprite2D."}) end
+          end)
+          end
+
+          register("HitboxScript","Godot hitbox script","Game",function()
+            local p=filePicker("Save helper in Godot project","ShadowHitboxes.gd","gd")
+            if p and approve{p} then
+              saveText(p,S.godotHelper)
+              notify({"Attach the script to a Node2D in Godot.","Assign the animated sprite and the .shadow.json file."})
+            end
+          end)
+          S.godotHelper=[==[
+          ## Attach to a Node2D. Assign the AnimatedSprite2D and adjacent .shadow.json file.
+          ## Set the two Area2D collision layers and masks for your game in the inspector.
+          extends Node2D
+
+          @export var sprite: AnimatedSprite2D
+          @export_file("*.json") var metadata_file: String
+          @export var collision_area: Area2D
+          @export var attack_area: Area2D
+
+          var _frames: Dictionary = {}
+          var _boxes: Dictionary = {}
+          var _pool: Dictionary = {}
+          var _refresh_pending := false
+
+          func _ready() -> void:
+          	if not sprite or not sprite.sprite_frames or metadata_file.is_empty():
+          		push_warning("Assign sprite, SpriteFrames and the .shadow.json metadata.")
+          		return
+          	var parsed = JSON.parse_string(FileAccess.get_file_as_string(metadata_file))
+          	if not parsed is Dictionary or not parsed.has("animations"):
+          		push_error("Invalid Shadow metadata file.")
+          		return
+          	for animation in parsed.animations:
+          		_frames[animation.name] = animation.frames
+          	if parsed.get("boxes") is Dictionary:
+          		_boxes = parsed.boxes
+          	collision_area = _area(collision_area, "Collision")
+          	attack_area = _area(attack_area, "Attack")
+          	if collision_area == attack_area:
+          		push_error("Collision and attack need separate Area2D nodes.")
+          		return
+          	_pool[collision_area] = []
+          	_pool[attack_area] = []
+          	sprite.frame_changed.connect(_queue_refresh)
+          	sprite.animation_changed.connect(_queue_refresh)
+          	sprite.sprite_frames_changed.connect(_queue_refresh)
+          	_queue_refresh()
+
+          func _area(existing: Area2D, label: String) -> Area2D:
+          	if existing:
+          		return existing
+          	var area := Area2D.new()
+          	area.name = label
+          	add_child(area)
+          	return area
+
+          func _queue_refresh() -> void:
+          	if not _refresh_pending:
+          		_refresh_pending = true
+          		_refresh.call_deferred()
+
+          func _process(_delta: float) -> void:
+          	if not is_instance_valid(sprite) or _pool.is_empty():
+          		return
+          	# The helper and the sprite can have different parents.
+          	for area in _pool:
+          		if is_instance_valid(area):
+          			area.global_transform = sprite.global_transform
+          	var flip_state := Vector2i(int(sprite.flip_h), int(sprite.flip_v))
+          	if _last_flip != flip_state or _last_offset != sprite.offset or _centered != sprite.centered:
+          		_last_flip = flip_state
+          		_last_offset = sprite.offset
+          		_centered = sprite.centered
+          		_queue_refresh()
+
+          var _last_flip := Vector2i.ZERO
+          var _last_offset := Vector2.ZERO
+          var _centered := true
+
+          func _refresh() -> void:
+          	_refresh_pending = false
+          	if not is_instance_valid(sprite) or not is_inside_tree():
+          		return
+          	for area in _pool:
+          		for shape in _pool[area]:
+          			shape.disabled = true
+          	var anim := String(sprite.animation)
+          	var timeline: Array = _frames.get(anim, [])
+          	if not sprite.sprite_frames or sprite.frame >= timeline.size():
+          		return
+          	var key := "f%d" % int(timeline[sprite.frame])
+          	var texture := sprite.sprite_frames.get_frame_texture(sprite.animation, sprite.frame)
+          	if not texture:
+          		return
+          	var size := texture.get_size()
+          	var offset := sprite.offset - (size * 0.5 if sprite.centered else Vector2.ZERO)
+          	var used := {}
+          	for box in _boxes.get(key, []):
+          		var area := attack_area if box.type == "attack" else collision_area
+          		if not is_instance_valid(area):
+          			continue
+          		var index: int = used.get(area, 0)
+          		var nodes: Array = _pool[area]
+          		if index == nodes.size():
+          			var child := CollisionShape2D.new()
+          			child.shape = RectangleShape2D.new()
+          			area.add_child(child)
+          			nodes.append(child)
+          		var node: CollisionShape2D = nodes[index]
+          		var extent := Vector2(box.w, box.h)
+          		var pos := Vector2(box.x, box.y) + extent * 0.5
+          		if sprite.flip_h:
+          			pos.x = size.x - pos.x
+          		if sprite.flip_v:
+          			pos.y = size.y - pos.y
+          		node.position = offset + pos
+          		node.shape.size = extent
+          		node.disabled = false
+          		used[area] = index + 1
+
+          ]==]
+          ''')
+
+      - name: Install animation tools · ${{ inputs.tag }}
+        shell: python
+        run: |
+          from pathlib import Path
+          with Path('shadow/extension/shadow.lua').open('a',encoding='utf-8',newline='\n') as out:
+              out.write(r'''do
+          local thresholds={0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5}
+          local function center(im)
+            local rc=im:shrinkBounds()
+            if not rc or rc.width<=0 then return im.width/2,im.height/2 end
+            return rc.x+rc.width/2,rc.y+rc.height/2
+          end
+          function S.transition(a,b,t,mode)
+            if t<=0 then return a:clone() end
+            if t>=1 then return b:clone() end
+            local w,h=a.width,a.height
+            local out=image(w,h)
+            if mode=="Slide" then
+              local offset=round(t*w)
+              out:drawImage(a,Point(-offset,0)) out:drawImage(b,Point(w-offset,0))
+              return out
+            end
+            local dx,dy=0,0
+            if mode=="Motion" then
+              local x,y=center(a)
+              local u,v=center(b)
+              dx,dy=round(u-x),round(v-y)
+            end
+            local ox,oy=round(dx*t),round(dy*t)
+            for y=0,h-1 do for x=0,w-1 do
+              local p,q=px(a,x-ox,y-oy),px(b,x-ox+dx,y-oy+dy)
+              local val
+              if mode=="Wipe" then val=x<w*t and q or p
+              elseif mode=="Fade" then
+                local f,g=(1-t)*A(p),t*A(q)
+                local n=f+g
+                val=n==0 and 0 or rgba((f*R(p)+g*R(q))/n,(f*G(p)+g*G(q))/n,(f*B(p)+g*B(q))/n,n)
+              else val=(thresholds[1+x%4+(y%4)*4]+.5)/16<t and q or p end
+              out:drawPixel(x,y,val)
+            end end
+            return out
+          end
+          local function bridge(tween)
+            local s=doc()
+            assert(#s.frames>=2,"Create two or more frames first.")
+            local title=tween and "In-betweens" or "Transition"
+            local start=min(frameNo(),#s.frames-1)
+            local o=ask(title,{{"a","From",start,1,#s.frames},{"b","To",start+1,1,#s.frames},
+              {"mode","Method",tween and {"Motion","Dither","Fade"} or {"Slide","Wipe","Dither","Fade"}},
+              {"n","Intermediate frames",4,1,32},{"fps","FPS",12,1,60},{"ease","Ease in and out",true}},"New animation")
+            if not o then return end
+            local a,b=render(s,o.a),render(s,o.b)
+            output(title,s.width,s.height,o.n+2,function(i)
+              local t=(i-1)/(o.n+1)
+              return S.transition(a,b,o.ease and smooth(t) or t,o.mode)
+            end,1/o.fps)
+          end
+          register("Tween","In-betweens","Motion",function() bridge(true) end)
+          register("Transition","Transitions","Motion",function() bridge(false) end)
+          function S.idle(im,t,n,sway)
+            local out=image(im.width,im.height)
+            local rect=im:shrinkBounds()
+            if not rect or rect.height<=0 then return out end
+            local foot=rect.y+rect.height-1
+            local scale=1+(1-cos(t*math.pi*2))*.5*n/max(1,rect.height-1)
+            for y=0,foot do
+              local v=round(foot+(y-foot)/scale)
+              local dx=round(sway*sin(t*math.pi*2)*(foot-v)/max(1,rect.height-1))
+              for x=0,im.width-1 do out:drawPixel(x,y,px(im,x-dx,v)) end
+            end
+            return out
+          end
+          register("Idle","Breathing loop","Motion",function()
+            local s=doc() guardsize(s)
+            local o=ask("Breathing loop",{{"n","Frames",12,4,48},{"height","Lift in pixels",1,0,10},
+              {"sway","Side sway",0,0,10},{"fps","FPS",8,1,30},{"-","Leave headroom for the highest pose."}},"Generate")
+            if not o then return end
+            local base=render(s)
+            output("Idle",s.width,s.height,o.n,function(i) return S.idle(base,(i-1)/o.n,o.height,o.sway) end,1/o.fps)
+          end)
+          function S.trail(s,i,length,strength)
+            local out=image(s.width,s.height)
+            for j=min(length,i-1),1,-1 do
+              out:drawImage(render(s,i-j),Point(0,0),byte(255*strength*(1-j/(length+1))))
+            end
+            out:drawImage(render(s,i),Point(0,0))
+            return out
+          end
+          register("Trails","Movement trails","Motion",function()
+            local s=doc()
+            assert(#s.frames>1,"Trails need a moving sprite with at least two frames.")
+            local o=ask("Movement trails",{{"n","Previous frames",3,1,12},{"a","Opacity %",60,5,100}},"New animation")
+            if o then output("Trails",s.width,s.height,#s.frames,function(i)
+              return S.trail(s,i,o.n,o.a/100)
+            end,function(i) return s.frames[i].duration end) end
+          end)
+          -- Each looping emitter is deterministic and periodic over t in [0,1).
+          function S.particles(o,t)
+            local w,h=o.size,o.size
+            local im=image(w,h)
+            local state=o.seed
+            local function rand() state=(state*48271)%2147483647 return state/2147483647 end
+            for i=1,o.count do
+              local a,b,c,d=rand(),rand(),rand(),rand()
+              local u=(t+a)%1
+              local x,y,p,r
+              r=0
+              if o.mode=="Rain" then
+                x=(b*w-u*o.wind+w*2)%w y=u*h
+                p=rgba(118+60*c,177+60*c,255,90+130*d)
+                line(im,round(x),round(y),round(x+o.wind*.06),round(y-h*.07),p)
+              elseif o.mode=="Explosion" then
+                u=clamp((t-a*.13)*1.18,0,1)
+                local rad=w*.47*sqrt(u)*(.32+c*.68)
+                x=w*.5+cos(b*6.2831853)*rad y=h*.45+sin(b*6.2831853)*rad+u*u*h*.16
+                r=floor((1-u)*d*w/13)
+                p=rgba(255,235-186*u,134-120*u,(1-u*u)*255)
+                if u==0 or u==1 then p=0 end
+              else
+                x=w*.5+(b-.5)*w*.43*(1-.68*u)+sin((a+u)*7)*c*w*.06+o.wind*u
+                y=(h-1)*(1-u*(.48+d*.5))
+                if o.mode=="Smoke" then
+                  r=floor((.02+u*.105)*w*c)
+                  p=rgba(85+100*u,88+95*u,112+86*u,170*(1-u))
+                else
+                  r=floor((1-u)*w*.06*c)
+                  p=rgba(255-110*u*u,246-212*u,100-80*u,255*(1-u^3))
+                end
+              end
+              if p~=0 then
+                for j=-r,r do for k=-r,r do
+                  if k*k+j*j<=r*r then put(im,round(x)+k,round(y)+j,p) end
+                end end
+              end
+            end
+            return im
+          end
+          register("FX","Particles","Motion",function()
+            local o=ask("Particle animation",{{"mode","Effect",{"Fire","Smoke","Rain","Explosion"}},{"size","Canvas",32,8,128},
+              {"count","Particles",60,5,300},{"n","Frames",16,4,60},{"fps","FPS",16,4,48},{"wind","Drift",3,-32,32},{"seed","Seed",42,1,999}},"Generate")
+            if o then
+              local s=output(o.mode,o.size,o.size,o.n,function(i)
+                return S.particles(o,(i-1)/(o.mode=="Explosion" and o.n-1 or o.n))
+              end,1/o.fps)
+              if o.mode=="Explosion" then s.tags[1].repeats=1 end
+            end
+          end)
+          end
+          do
+          -- Rigid cutout rig. Parents always precede children, so cycles are impossible.
+          function S.pose(parts,bones,w,h,t)
+            local out=image(w,h)
+            local poses={}
+            for i,b in ipairs(bones) do
+              local x,y,ang=b.x,b.y,math.rad(mix(b.a,b.b,t))
+              local p=poses[b.parent]
+              if p then
+                local parent=bones[b.parent]
+                local dx,dy=b.x-parent.x,b.y-parent.y
+                x=p.x+dx*p.c-dy*p.s y=p.y+dx*p.s+dy*p.c ang=ang+p.angle
+              end
+              local u,v=cos(ang),sin(ang)
+              poses[i]={x=x,y=y,angle=ang,c=u,s=v}
+              local piece=parts[i]
+              local layer=image(w,h)
+              for Y=0,h-1 do for X=0,w-1 do
+                local dx,dy=X-x,Y-y
+                local color=px(piece.image,round(b.x+dx*u+dy*v)-piece.x,round(b.y-dx*v+dy*u)-piece.y)
+                if A(color)>0 then layer:drawPixel(X,Y,color) end
+              end end
+              out:drawImage(layer,Point(0,0),piece.opacity or 255)
+            end
+            return out,poses
+          end
+          register("Rig","Bone rig","Motion",function()
+            local s=doc(true)
+            local f,w,h=frameNo(),s.width,s.height
+            local parts,bones,labels={},{},{}
+            local saved=s.properties.shadow_rig_v1
+            local parsed=saved and json.decode(saved) or {}
+            saved={}
+            for j=1,#parsed do
+              local v=parsed[j]
+              saved[j]={name=v.name,x=v.x,y=v.y,parent=v.parent,a=v.a,b=v.b}
+            end
+            for _,l in ipairs(s.layers) do
+              if l.isVisible and l.isImage and not l.isTilemap and not l.isReference then
+                local c=l:cel(f)
+                if c then
+                  local i=#parts+1
+                  labels[i]=i.."  "..l.name
+                  parts[i]={image=c.image:clone(),x=c.position.x,y=c.position.y,opacity=round(l.opacity*c.opacity/255)}
+                  local b=saved[i]
+                  if not b or b.name~=l.name or b.parent>=i then
+                    b={name=l.name,x=c.position.x+floor(c.image.width/2),y=c.position.y+floor(c.image.height/2),parent=0,a=0,b=0}
+                  end
+                  bones[i]=b
+                end
+              end
+            end
+            assert(#parts>0,"Put each body part on a visible top-level image layer.")
+            budget(w,h,#parts)
+            local zoom=min(9,216/w,120/h)
+            local W,H=max(1,round(w*zoom)),max(1,round(h*zoom))
+            local d=Dialog{title="Cutout rig   /   click a pivot"}
+            local i,busy=1,true
+            local function sync()
+              if busy then return end
+              local o=d.data
+              local b=bones[i]
+              b.a=o.first b.b=o.last b.parent=tonumber(o.parent:match("^%d+")) or 0
+              d:repaint()
+            end
+            local function switch()
+              if busy then return end
+              busy=true
+              i=tonumber(d.data.bone:match("^%d+"))
+              local b=bones[i]
+              local opts={"0  Root"}
+              for j=1,i-1 do opts[#opts+1]=labels[j] end
+              d:modify{id="parent",options=opts,option=opts[b.parent+1]}
+              d:modify{id="first",value=b.a} d:modify{id="last",value=b.b}
+              busy=false d:repaint()
+            end
+            d:combobox{id="bone",label="Part",options=labels,option=labels[1],onchange=switch}:newrow()
+             :combobox{id="parent",label="Parent",options={"0  Root"},option="0  Root",onchange=sync}:newrow()
+             :canvas{width=W,height=H,autoscaling=true,onmousedown=function(e)
+                if e.x<W and e.y<H then
+                  local b=bones[i]
+                  b.x=clamp(floor(e.x/zoom),0,w-1) b.y=clamp(floor(e.y/zoom),0,h-1)
+                  d:modify{id="rest",selected=true} d:repaint()
+                end
+              end,onpaint=function(e)
+                local g=e.context local o=d.data
+                fill(g,bg,0,0,W,H)
+                local pose,pts
+                if o.rest then
+                  pose=image(w,h) pts=bones
+                  for _,p in ipairs(parts) do pose:drawImage(p.image,Point(p.x,p.y),p.opacity) end
+                else
+                  pose,pts=S.pose(parts,bones,w,h,o.t/100)
+                end
+                draw(g,pose,0,0,W,H)
+                for j,p in ipairs(pts) do
+                  local X,Y=round((p.x+.5)*zoom),round((p.y+.5)*zoom)
+                  local parent=pts[bones[j].parent]
+                  if parent then
+                    g.color=violet g:beginPath() g:moveTo(X,Y)
+                    g:lineTo(round((parent.x+.5)*zoom),round((parent.y+.5)*zoom)) g:stroke()
+                  end
+                  fill(g,j==i and mint or violet,X-2,Y-2,4,4)
+                end
+              end}:newrow():check{id="rest",text="Rest pose for pivot placement",selected=true,onclick=function() d:repaint() end}
+             :newrow():slider{id="first",label="Start angle",min=-180,max=180,value=bones[1].a,onchange=sync}
+             :newrow():slider{id="last",label="End angle",min=-180,max=180,value=bones[1].b,onchange=sync}
+             :newrow():slider{id="t",label="Preview %",min=0,max=100,value=50,onchange=function()
+               if not busy then d:modify{id="rest",selected=false} d:repaint() end
+             end}:newrow():slider{id="n",label="Frames",min=2,max=48,value=10}
+             :newrow():button{id="bake",text="Save and bake"}:button{id="save",text="Save rig"}:button{text="Cancel"}
+            busy=false
+            switch()
+            d:show()
+            local o=d.data
+            if not o.bake and not o.save then return end
+            app.transaction("Save rig",function() s.properties.shadow_rig_v1=json.encode(bones) end)
+            if o.bake then
+              budget(w,h,o.n,#parts)
+              output("Pose",w,h,o.n,function(j) return S.pose(parts,bones,w,h,smooth((j-1)/(o.n-1))) end,1/12)
+            end
+          end)
+          end
+          ''')
+
+      - name: Install playtest and workspace · ${{ inputs.tag }}
+        shell: python
+        run: |
+          from pathlib import Path
+          with Path('shadow/extension/shadow.lua').open('a',encoding='utf-8',newline='\n') as out:
+              out.write(r'''do
+          -- Live outfit preview switches the visibility of children without changing pixels.
+          register("Gear","Equipment preview","Game",function()
+            local s=doc() guardsize(s)
+            local groups={}
+            for _,g in ipairs(s.layers) do
+              if g.isGroup and #g.layers>0 then
+                groups[#groups+1]=g
+              end
+            end
+            assert(#groups>0,"Make a top-level layer group for each slot, such as Hair or Weapons. Add a layer per item.")
+            local d=Dialog{title="Equipment   /   layer groups"}
+            local im=render(s)
+            local z=min(6,200/s.width,120/s.height)
+            local W,H=max(1,round(s.width*z)),max(1,round(s.height*z))
+            local function apply()
+              for i,g in ipairs(groups) do
+                local pick=d.data["g"..i]
+                if pick~="Keep current" then
+                  local n=tonumber(pick:match("^%d+"))
+                  g.isVisible=n~=nil
+                  for j,l in ipairs(g.layers) do l.isVisible=j==n end
+                end
+              end
+            end
+            local function preview()
+              local before={}
+              for _,g in ipairs(groups) do
+                before[#before+1]={g,g.isVisible}
+                for _,l in ipairs(g.layers) do before[#before+1]={l,l.isVisible} end
+              end
+              local ok,err=pcall(function() apply() im=render(s) end)
+              for _,p in ipairs(before) do p[1].isVisible=p[2] end
+              if not ok then error(err) end
+              d:repaint()
+            end
+            d:canvas{width=W,height=H,autoscaling=true,onpaint=function(e)
+              fill(e.context,bg,0,0,W,H) draw(e.context,im,0,0,W,H)
+            end}
+            for i,g in ipairs(groups) do
+              local items={"Keep current","Hide slot"}
+              for j,l in ipairs(g.layers) do items[#items+1]=j.."  "..l.name end
+              d:newrow():combobox{id="g"..i,label=g.name,options=items,option=items[1],onchange=safe(preview)}
+            end
+            d:newrow():button{id="ok",text="Wear outfit"}:button{text="Cancel"}:show()
+            if d.data.ok then app.transaction("Equip outfit",apply) end
+            app.refresh()
+          end)
+          register("Walk","Playtest room","Game",function()
+            local s=doc()
+            local anims=S.animations(s)
+            local names,lookup={},{}
+            for _,a in ipairs(anims) do names[#names+1]=a.name lookup[a.name]=a end
+            local first=lookup.walk and "walk" or names[1]
+            local idle=lookup.idle and "idle" or names[1]
+            local choose=ask("Playtest controls",{{"run","Walk cycle",names,first},{"idle","Idle cycle",names,idle},
+              {"-","Click the play area. Move with WASD or arrows."},{"-","Directional tags like walk_left switch automatically."}},"Play")
+            if not choose then return end
+            local used={}
+            for _,key in ipairs({choose.run,choose.idle}) do
+              for _,dir in ipairs({"","_left","_right","_up","_down"}) do
+                local anim=lookup[key..dir]
+                if anim then for _,i in ipairs(anim.frames) do used[i]=true end end
+              end
+            end
+            local count=0 for _ in pairs(used) do count=count+1 end
+            budget(s.width,s.height,count)
+            local frames,durations={},{}
+            for i in pairs(used) do frames[i]=render(s,i) durations[i]=s.frames[i].duration end
+            local W,H=288,176
+            local z=min(3,42/max(s.width,s.height))
+            local w,h=max(1,round(z*s.width)),max(1,round(z*s.height))
+            local x,y=144,110
+            local wall={{36,53,47,21},{188,47,58,18},{89,125,36,20},{215,134,40,20}}
+            local function can(X,Y)
+              if X<w/2+3 or X>W-3-w/2 or Y<h+3 or Y>H-4 then return false end
+              for _,r in ipairs(wall) do
+                if X>r[1]-w*.2 and X<r[1]+r[3]+w*.2 and Y>r[2] and Y<r[2]+r[4]+4 then return false end
+              end
+              return true
+            end
+            local d=window("game","Playtest   /   WASD and arrows")
+            local held,dir,anim,index,elapsed={},"_down",lookup[choose.idle],1,0
+            local keys={KeyW="up",KeyA="left",KeyS="down",KeyD="right",ArrowLeft="left",ArrowRight="right",ArrowUp="up",ArrowDown="down"}
+            local function input(e,down)
+              if keys[e.code] then held[keys[e.code]]=down e.stopPropagation() end
+            end
+            local grass={color(41,66,65),color(44,71,67)}
+            local rock=color(83,77,110)
+            local top=color(123,120,151)
+            local tuft=color(69,100,80)
+            d:canvas{id="screen",focus=true,width=W,height=H,autoscaling=true,
+              onkeydown=function(e) input(e,true) end,onkeyup=function(e) input(e,false) end,
+              onpaint=function(e)
+                local g=e.context
+                fill(g,bg,0,0,W,H)
+                for j=0,10 do for i=0,17 do
+                  fill(g,grass[1+(i+j)%2],i*16+1,j*16+1,16,16)
+                  if (i*97+j*7)%5==0 then
+                    fill(g,tuft,i*16+6,j*16+8,2,3) fill(g,tuft,i*16+9,j*16+7,2,4)
+                  end
+                end end
+                for _,r in ipairs(wall) do
+                  fill(g,rock,r[1],r[2],r[3],r[4])
+                  fill(g,top,r[1],r[2]-4,r[3],r[4]-4)
+                  fill(g,mint,r[1],r[2]-4,r[3],1)
+                end
+                fill(g,bg,round(x-w*.25),round(y-2),max(2,round(w*.5)),3)
+                draw(g,frames[anim.frames[index]],round(x-w/2),round(y-h),w,h)
+              end}
+            local dt=S.prefs.low and 1/20 or 1/40
+            later("game",dt,function()
+              local dx=(held.right and 1 or 0)-(held.left and 1 or 0)
+              local dy=(held.down and 1 or 0)-(held.up and 1 or 0)
+              local step=75*dt/max(1,sqrt(dx*dx+dy*dy))
+              if can(x+step*dx,y) then x=x+step*dx end
+              if can(x,y+step*dy) then y=y+step*dy end
+              if dx~=0 then dir=dx<0 and "_left" or "_right"
+              elseif dy~=0 then dir=dy<0 and "_up" or "_down" end
+              local k=(dx~=0 or dy~=0) and choose.run or choose.idle
+              local nextAnim=lookup[k..dir] or lookup[k]
+              if nextAnim~=anim then anim=nextAnim index=1 elapsed=0 end
+              elapsed=elapsed+dt
+              while elapsed>=durations[anim.frames[index]] do
+                elapsed=elapsed-durations[anim.frames[index]]
+                index=index%#anim.frames+1
+              end
+              d:repaint()
+            end)
+            d:show{wait=false}
+          end)
+          end
+          do
+          local function remember(s)
+            if not s or not s.isValid or not s.hasAssociatedFile or s.filename=="" or not app.fs.isFile(s.filename) then return end
+            if s.width*s.height>(S.prefs.low and 262144 or 2097152) then return end
+            local past=S.prefs.recent or {}
+            local im=render(s,1)
+            local z=24/max(s.width,s.height)
+            local w,h=max(1,round(s.width*z)),max(1,round(s.height*z))
+            im:resize{width=w,height=h}
+            local pixels={}
+            for y=0,h-1 do for x=0,w-1 do pixels[#pixels+1]=("%08x"):format(im:getPixel(x,y)&0xffffffff) end end
+            local list={{path=s.filename,w=w,h=h,data=table.concat(pixels)}}
+            for _,v in ipairs(past) do
+              if v.path~=s.filename and #list<(S.prefs.low and 4 or 8) then list[#list+1]=v end
+            end
+            S.prefs.recent=list
+          end
+          local function watch(force)
+            if S.prefs.history==false then return end
+            local s=app.sprite
+            if s and (force or S.lastId~=s.id) then
+              S.lastId=s.id
+              later("remember",.35,function()
+                stop("remember")
+                if s.isValid and app.sprite==s then remember(s) end
+              end)
+            elseif not s then S.lastId=nil end
+          end
+          function S.watch()
+            S.site=app.events:on("sitechange",function() watch(false) end)
+            S.after=app.events:on("aftercommand",function(e)
+              if e.name=="SaveFile" or e.name=="SaveFileAs" or e.name=="OpenFile" then watch(true) end
+            end)
+            watch(false)
+          end
+          register("Recent","Recent projects","Studio",function()
+            if S.prefs.history~=false then remember(app.sprite) end
+            local past=S.prefs.recent or {}
+            local d=Dialog{title="Recent projects   /   Shadow"}
+            if #past==0 then d:label{text="Open and save a small sprite to add its thumbnail."} end
+            local chosen
+            for _,item in ipairs(past) do
+              local im=image(item.w,item.h)
+              for j=1,item.w*item.h do
+                im:drawPixel((j-1)%item.w,floor((j-1)/item.w),tonumber(item.data:sub((j-1)*8+1,j*8),16))
+              end
+              local file=item.path
+              d:canvas{width=26,height=26,autoscaling=true,onpaint=function(e)
+                fill(e.context,bg,0,0,26,26)
+                e.context:drawImage(im,floor((26-item.w)/2),floor((26-item.h)/2))
+              end}:button{text=app.fs.fileName(file),onclick=function() chosen=file d:close() end}:newrow()
+            end
+            d:button{id="clear",text="Clear history"}:button{text="Close"}:show()
+            if d.data.clear then S.prefs.recent={} end
+            if chosen then
+              assert(app.fs.isFile(chosen),"File moved or missing: "..chosen)
+              for _,s in ipairs(app.sprites) do if s.filename==chosen then app.sprite=s return end end
+              app.open(chosen)
+            end
+          end)
+          local function lowMemory(enable)
+            local p=app.preferences
+            if enable and not S.prefs.low then
+              S.prefs.restore={undo=p.undo.size_limit,keep=p.general.keep_closed_sprite_on_memory,cache=p.tileset.cache_compressed_tilesets}
+              p.undo.size_limit=p.undo.size_limit==0 and 64 or min(64,p.undo.size_limit)
+              p.general.keep_closed_sprite_on_memory=false
+              p.tileset.cache_compressed_tilesets=false
+            elseif not enable and S.prefs.low and S.prefs.restore then
+              local old=S.prefs.restore
+              p.undo.size_limit=old.undo p.general.keep_closed_sprite_on_memory=old.keep
+              p.tileset.cache_compressed_tilesets=old.cache
+              S.prefs.restore=nil
+            end
+            S.prefs.low=enable
+          end
+          S.lowMemory=lowMemory
+          function S.dock(mode)
+            if S.native then app.preferences.general.shadow_dock=mode end
+          end
+          register("Settings","Shadow settings","Studio",function()
+            local spec={{"low","Low RAM mode",S.prefs.low==true},
+              {"-","Caps undo at 64 MB per document and drops closed sprites."},
+              {"-","Also limits generated pixels and disables the tileset cache."},
+              {"history","Remember local paths and thumbnails",S.prefs.history~=false},
+              {"splash","Show welcome screen at launch",S.prefs.splash~=false}}
+            if S.native then
+              spec[#spec+1]={"dock","Dock the tool strip",app.preferences.general.shadow_dock}
+              spec[#spec+1]={"theme","Theme on restart",{"Keep current","Violet","Mint","Ember","Ice","Original light","Original dark"}}
+            end
+            local o=ask("Shadow Edition  "..S.version,spec,"Save")
+            if not o then return end
+            lowMemory(o.low)
+            S.prefs.history=o.history S.prefs.splash=o.splash
+            if not o.history then stop("remember") S.prefs.recent={} end
+            if S.native then
+              S.dock(o.dock)
+              local themes={Violet="shadow-violet",Mint="shadow-mint",Ember="shadow-ember",Ice="shadow-ice",
+                ["Original light"]="default",["Original dark"]="default-dark"}
+              if themes[o.theme] then app.preferences.theme.selected=themes[o.theme] end
+            end
+          end)
+          local actions={
+            {"New sprite","NewFile"},{"Open file","OpenFile"},{"Save","SaveFile"},{"Save as","SaveFileAs"},
+            {"Export sprite sheet","ExportSpriteSheet"},{"Export tileset","ExportTileset"},{"Resize sprite","SpriteSize"},
+            {"Canvas size","CanvasSize"},{"Crop to selection","CropSprite"},{"Trim transparent edges","AutocropSprite"},
+            {"New layer","NewLayer"},{"Layer properties","LayerProperties"},{"Merge down","MergeDownLayer"},
+            {"New frame","NewFrame"},{"Frame properties","FrameProperties"},{"New animation tag","NewFrameTag"},
+            {"Play animation","PlayAnimation"},{"Onion skin","ShowOnionSkin"},{"Keyboard shortcuts","KeyboardShortcuts"},
+            {"Preferences","Options"},{"Undo","Undo"},{"Redo","Redo"},{"Paste","Paste"},{"Copy","Copy"},
+            {"Palette editor","PaletteEditor"},{"Grid","ShowGrid"},{"Timeline","Timeline"},{"Preview","Preview"}}
+          function S.search()
+            local all={}
+            for _,tool in ipairs(S.tools) do all[#all+1]={name=tool.group.."  /  "..tool.name,run=tool.run} end
+            for _,a in ipairs(actions) do
+              local ok,cmd=pcall(function() return app.command[a[2]] end)
+              if ok and cmd and cmd.enabled then all[#all+1]={name="Editor  /  "..a[1],run=function() cmd() end} end
+            end
+            local d=Dialog{title="Command palette"}
+            local found,pick={},nil
+            local function filter()
+              found={}
+              local q=(d.data.q or ""):lower()
+              for _,it in ipairs(all) do
+                local valid=true
+                for word in q:gmatch("%S+") do if not it.name:lower():find(word,1,true) then valid=false break end end
+                if valid then found[#found+1]=it end
+              end
+              local names={}
+              for _,it in ipairs(found) do names[#names+1]=it.name end
+              if #names==0 then names[1]="No matching command" end
+              d:modify{id="choice",options=names,option=names[1]}
+            end
+            d:entry{id="q",label="Find",focus=true,onchange=filter}
+             :newrow():combobox{id="choice",label="Run",options={"Search drawing, motion, game and editor commands"}}
+             :newrow():button{id="ok",text="Run"}:button{text="Cancel"}
+            filter() d:show()
+            if d.data.ok then
+              for _,it in ipairs(found) do if it.name==d.data.choice then pick=it end end
+              if pick then pick.run() end
+            end
+          end
+          function S.panel()
+            local d=window("panel","Shadow  "..S.version.."   /   Aseprite "..tostring(app.version))
+            if S.native then S.dock(false) end
+            for _,group in ipairs({"Draw","Game","Motion","Studio"}) do
+              d:tab{id=group,text=group}
+              local n=0
+              for _,item in ipairs(S.tools) do if item.group==group then
+                if n%2==0 and n>0 then d:newrow() end
+                d:button{text=item.name,onclick=item.run}
+                n=n+1
+              end end
+            end
+            d:endtabs():newrow():button{text="Find a command",onclick=safe(S.search)}
+            if S.native then d:button{text="Dock",onclick=function() d:close() S.dock(true) end} end
+            d:show{wait=false}
+          end
+          function S.welcome(auto)
+            local logo=Image{fromFile=app.fs.joinPath(S.path,"logo.png")}
+            local d=window("splash","Aseprite   /   Shadow Edition")
+            local tick=0
+            d:canvas{width=258,height=92,autoscaling=true,onpaint=function(e)
+              local g=e.context fill(g,bg,0,0,258,92)
+              if logo then draw(g,logo,8,8,76,76) end
+              g.color=mint g:fillText("S H A D O W    /    "..S.version,94,20)
+              g.color=white g:fillText("Aseprite "..tostring(app.version),94,38)
+              g.color=violet g:fillText(S.native and "Ctrl + Shift + P   /   Search" or "View > Shadow Edition",94,55)
+              fill(g,violet,94,73,auto and round(144*smooth(tick/18)) or 144,2)
+            end}:newrow():button{text="Tools",onclick=function() close("splash") S.panel() end}
+              :button{text="Close"}:show{wait=false}
+            if auto then later("splash",.075,function()
+              tick=tick+1
+              if tick>=18 then close("splash") else d:repaint() end
+            end) end
+          end
+          register("Welcome","About Shadow","Studio",function() S.welcome(false) end)
+          end
+          function init(plugin)
+            if not app.isUIAvailable then return end
+            S.path=plugin.path
+            S.prefs=plugin.preferences
+            S.native=pcall(function() return app.preferences.general.shadow_dock end)
+            plugin:newMenuGroup{id="shadowMenu",title="Shadow Edition",group="view_controls"}
+            plugin:newCommand{id="ShadowPanel",title="Float tools",group="shadowMenu",onclick=safe(S.panel)}
+            plugin:newCommand{id="ShadowSearch",title="Command palette",group="shadowMenu",onclick=safe(S.search)}
+            if S.native then
+              plugin:newCommand{id="ShadowDock",title="Dock tools",group="shadowMenu",onclick=function() close("panel") S.dock(true) end}
+            end
+            for _,group in ipairs({"Draw","Game","Motion","Studio"}) do
+              plugin:newMenuGroup{id="shadow"..group,title=group,group="shadowMenu"}
+              for _,it in ipairs(S.tools) do
+                if it.group==group then plugin:newCommand{id=it.id,title=it.name,group="shadow"..group,onclick=it.run} end
+              end
+            end
+            S.watch()
+            if S.prefs.splash~=false then
+              later("startup",.35,function() stop("startup") if not app.sprite then S.welcome(true) end end)
+            end
+          end
+          function exit(plugin)
+            if S.site then app.events:off(S.site) end
+            if S.after then app.events:off(S.after) end
+            for key in pairs(S.timers) do stop(key) end
+            for key in pairs(S.windows) do close(key) end
+          end
+          return S
+          ''')
+
+      - name: Prepare in-editor checks and instructions · ${{ inputs.tag }}
+        shell: python
+        run: |
+          from pathlib import Path
+          Path('shadow/test.lua').write_text(r'''-- Invoked both under Aseprite --batch and locally under a minimal test host.
+          local S=assert(dofile("shadow.lua"))
+          local pc=app.pixelColor
+          local function img(w,h)
+            local im=Image(w,h,ColorMode.RGB)
+            im:clear(0)
+            return im
+          end
+          local function count(im)
+            local n=0
+            for y=0,im.height-1 do for x=0,im.width-1 do
+              if pc.rgbaA(im:getPixel(x,y))~=0 then n=n+1 end
+            end end
+            return n
+          end
+          local c=pc.rgba(91,51,208,255)
+          local a=img(12,10)
+          for y=3,5 do for x=4,6 do a:drawPixel(x,y,c) end end
+          assert(count(a)==9)
+          assert(count(S.outline(a,1,"Outer",false,c))==12)
+          assert(count(S.outline(a,1,"Outer",true,c))==16)
+          assert(count(S.outline(a,1,"Inner",false,c))==8)
+          assert(count(S.outline(a,1,"Both",true,c))==24)
+          assert(count(S.outline(a,2,"Both",true,c))==49)
+          local lit=S.shade(a,-1,-1,1,.5)
+          assert(pc.rgbaR(lit:getPixel(4,3))>91 and pc.rgbaR(lit:getPixel(6,5))<91)
+          local noise=a:clone()
+          noise:drawPixel(5,4,0) noise:drawPixel(1,1,c)
+          local clean,mark,n=S.cleanup(noise,true,true,false)
+          assert(clean:isEqual(a) and count(mark)==2 and n==2)
+          assert(S.rotate(a,360):isEqual(a))
+          assert(S.rotate(S.rotate(a,90),-90):isEqual(a))
+          assert(count(S.rotate(a,37))>0)
+          for _,m in ipairs({"Isometric 2:1","One point","Two point"}) do assert(count(S.guides(12,10,m,3,40,25,c))>0) end
+          local flat=S.normal(a,4,"Alpha",false,false)
+          assert(pc.rgbaB(flat:getPixel(5,4))==255)
+          assert(pc.rgbaG(S.normal(a,4,"Alpha",true,false):getPixel(5,3))<128)
+          assert(#S.masks==47 and S.masks[1]==0 and S.masks[47]==255)
+          local seen={}
+          for _,m in ipairs(S.masks) do
+            assert(not seen[m]) seen[m]=true
+            for j=1,7,2 do if m&(1<<j)~=0 then assert(m&(1<<(j-1))~=0 and m&(1<<((j+1)%8))~=0) end end
+          end
+          local tile=img(16,16) tile:clear(c)
+          local atlas=S.tiles(tile,16,false,2,pc.rgba(20,30,50,255))
+          assert(atlas.width==128 and atlas.height==96 and atlas:getPixel(0,0)==0 and atlas:getPixel(96,80)==c)
+          local strip=img(80,16)
+          for i=0,4 do for y=0,15 do for x=0,15 do strip:drawPixel(i*16+x,y,pc.rgba(i,0,0,255)) end end end
+          local bank=S.tiles(strip,16,true,1,c)
+          assert(pc.rgbaR(bank:getPixel(1,1))==3 and pc.rgbaR(bank:getPixel(96,80))==0)
+          local b=img(12,10)
+          b:drawImage(a,Point(4,0))
+          for _,style in ipairs({"Motion","Slide","Wipe","Fade","Dither"}) do
+            assert(S.transition(a,b,0,style):isEqual(a))
+            assert(S.transition(a,b,1,style):isEqual(b))
+            assert(S.transition(a,b,.5,style).width==12)
+          end
+          assert(S.transition(a,b,.5,"Motion"):getPixel(8,4)==c)
+          assert(S.idle(a,0,2,0):isEqual(a) and count(S.idle(a,.5,2,0))>9)
+          for _,m in ipairs({"Rain","Smoke","Fire","Explosion"}) do
+            local opts={size=16,count=60,wind=1,seed=77,mode=m}
+            local p=S.particles(opts,.4)
+            assert(count(p)>0 and p:isEqual(S.particles(opts,.4)))
+          end
+          local parts={{x=0,y=0,image=a},{x=1,y=0,image=a}}
+          local bones={{x=5,y=4,a=0,b=90,parent=0},{x=7,y=4,a=0,b=-90,parent=1}}
+          local pose,j=S.pose(parts,bones,12,10,1)
+          assert(math.abs(j[2].x-5)<.01 and math.abs(j[2].y-6)<.01 and math.abs(j[2].angle)<.01)
+          assert(count(pose)>0)
+          assert(table.concat(S.sequence(1,4,AniDir.PING_PONG_REVERSE),",")=="4,3,2,1,2,3")
+          local commands={}
+          for _,tool in ipairs(S.tools) do assert(not commands[tool.id]) commands[tool.id]=true end
+          assert(#S.tools>=21 and commands.ShadowGodot and commands.ShadowWalk and commands.ShadowRig)
+          if app.apiVersion then
+            -- Real Aseprite host checks. No editor preferences are changed in batch mode.
+            local actor=S.output("Walk",12,10,2,function(i) return i==1 and a or b end,.125)
+            assert(#actor.frames==2 and #actor.tags==1)
+            local data=S.tres(actor,"res://hero.png",2,S.animations(actor))
+            assert(data:find("1.250000",1,true))
+            assert(count(S.trail(actor,2,1,.7))>9)
+            app.transaction("Hitbox test",function()
+              actor.properties.shadow_boxes_v1=json.encode({f1={{x=1,y=2,w=3,h=4,type="attack"}}})
+            end)
+            assert(S.boxes(actor).f1[1].type=="attack")
+            actor:close()
+          end
+          print("SHADOW_TESTS_OK")
+
+          ''', encoding='utf-8')
+          Path('shadow/START.md').write_text(r'''# Shadow Edition 1.0.0 for Aseprite
+
+          Start in **View > Shadow Edition > Float tools**. The full build also has a bottom strip. Choose **Float** to detach the tools or **Dock** to bring the strip back. **Ctrl+Shift+P** opens the command palette if that shortcut was free at launch. Type a word like 'terrain', select a match and press Run. View > Shadow Edition also lists every tool.
+
+          ## First five minutes
+
+          1. Create a transparent 16×16 RGB sprite. Leave two pixels of space around your character.
+          2. Under Draw, try Smart outline on the painted cel. Select the original art layer again for Auto shading.
+          3. Choose Motion > Breathing loop. Open Playtest room on the resulting animation. Click inside the room and use WASD or the arrow keys. Close and reopen the room after changing the art.
+          4. In Game > Hitbox editor, drag a collision or attack box and click Save hitboxes. Save the source as an .aseprite file to keep project metadata.
+          5. Choose Game > Export to Godot 4. Save the .tres inside a Godot project. Keep the adjacent PNG with the resource. In Godot, assign the SpriteFrames resource to an AnimatedSprite2D and set texture filtering to Nearest for sharp pixels.
+
+          ## Drawing
+
+          - Smart outline adds a layer at the current frame. Outer strokes stop at the canvas edge.
+          - Auto shading adjusts the selected cel based on the silhouette and light direction. Pixel cleanup can mark candidates on a separate review layer or fix the selected cel. Review one-pixel details before fixing them. Use Undo to reverse edits. Unlink shared cels before editing.
+          - Palette ramps append swatches to the first palette. Use a saturated seed for vivid results.
+          - Perspective guides create an ordinary translucent layer. Hide guides and review layers before export.
+          - Pixel rotation makes a separate sprite from the active cel. Right angles are exact. Other rotations sample neighboring pixels without inventing colors.
+
+          ## Game assets
+
+          - To generate terrain, open one square tile of even width. Choose a border color and thickness. For hand-painted edges use five equal tiles side by side. Paint a filled square, a square with left and right edges, a square with top and bottom edges, an outer-corner square, and an inner-corner square. Each output quadrant samples the matching input quadrant. The 8×6 atlas leaves one cell empty. Optional JSON lists the 47 masks in row-major order. Bits 0 to 7 run clockwise from north. The atlas is not a configured Godot TileSet.
+          - Normal map uses the visible frame as a height field. Choose luminance or alpha. Turn on wrapping for seamless patterns.
+          - Hitboxes are indexed by the original one-based frame numbers. Recheck them after adding or reordering frames. They are saved in sprite properties and in the export's .shadow.json. Coordinates start at the canvas top left. Read this metadata in your game to drive collisions. The SpriteFrames resource contains the visual animations.
+          - Use Game > Godot hitbox script once per Godot project. Save the helper as ShadowHitboxes.gd, attach it to a Node2D, assign your AnimatedSprite2D and pick the exported .shadow.json file. Set two separate Area2D nodes for collisions and attacks or let it create them. Configure their collision layers, masks and signals for your game. These are overlap sensors. They do not handle physical movement, blocking or damage rules. Keep the JSON in your Godot export.
+          - Export uses visible layers. Each tag becomes an animation with per-frame durations. Reverse and ping-pong directions are expanded. A repeat count of 1 plays once. Other repeat counts loop. With no tags, the exporter creates a default animation. The PNG, .tres and JSON share one base name. Aseprite may ask to write each file.
+          - Equipment preview uses top-level groups as slots. For example, group three layers under Hair and choose one. Cancel keeps the previous outfit. Wear outfit commits the visibility changes.
+          - For directional movement use tags like walk, walk_left, walk_right, walk_up and walk_down. Select walk as the base tag. The test room simulates walking with simple obstacles and uses a snapshot of the visible frames.
+
+          ## Motion
+
+          Each generator opens an untitled animation. Save it separately. Motion uses flattened visible frames unless you use the bone rig.
+
+          - In-betweens tracks the center of the visible bounds and dithers between poses. It works best on an isolated subject moving against transparency. The transition tool also offers slides, wipes and crossfades.
+          - Bone rig uses a visible, regular top-level image layer per body part. Put each parent below its children. Click each pivot on the rest pose, choose its parent and set the start and end angles. Drag Preview to check the pose. Save rig stores pivots and angles in the .aseprite file when saved. Save and bake renders a separate animation. Parts rotate as rigid cutouts and use normal blending. Keep layer names and order stable.
+          - Breathing loop anchors the bottom of the visible art. Leave room for the raised pose.
+          - Particles makes a standalone fire, smoke, rain or explosion animation. Reusing the same seed and settings reproduces the same frames.
+          - Movement trails overlays earlier frames with decreasing opacity. Hide opaque background layers first.
+
+          ## Settings and storage
+
+          Studio > Shadow settings offers Low RAM mode, recent thumbnails and the launch screen. The full build also offers four dark accent variants. Select an accent and restart. Existing theme selections are respected.
+
+          Low RAM mode limits undo history to at most 64 MB per document, turns off retention of closed sprites and compressed tileset caching, lowers the playtest refresh rate and reduces pixel budgets. Turning it off restores the previous preferences if the extension's settings are still available. Evicted history cannot be recovered. This mode does not cap total process RAM. Turn it off before removing the extension to restore the original settings.
+
+          Recent projects keeps up to eight local paths and 24-pixel thumbnails in the plugin preferences. Low RAM mode keeps four. Very large canvases are skipped. Clear history from Recent projects or disable it in Settings. Extract personal builds to a writable folder so preferences can be saved.
+
+          The custom build uses Aseprite's normal profile. Keep a copy of your art and settings when trying a new build. Do not install a second copy of Shadow Tools alongside the bundled copy.
+
+          ''', encoding='utf-8')
+
+
+      - name: Patch native editor and themes · ${{ inputs.tag }}
+        shell: python
+        run: |
+          """Apply only to a disposable Aseprite checkout before CMake configuration."""
+          from pathlib import Path
+          import sys, json, shutil, struct, re
+          import xml.etree.ElementTree as ET
+
+          assets = Path("shadow/build").resolve()
+          source = Path("source").resolve()
+          data = source / 'data'
+          ext = assets.parent / 'extension'
+          version = json.loads((ext / 'package.json').read_text())['version']
+
+          def edit(file, old, new, count=1):
+              path = source / file
+              original = path.read_text('utf-8')
+              if original.count(old) != count:
+                  raise RuntimeError(f"Source layout changed in {file}. Use v1.3.18.7 or review the patch.")
+              path.write_text(original.replace(old, new), encoding='utf-8')
+
+          # Window metadata keeps both version numbers. The CLI still reports the source tag.
+          for file in ('src/app/app.cpp', 'src/app/commands/cmd_about.cpp'):
+              edit(file, 'fmt::format("{} v{}", get_app_name(), get_app_version())',
+                   'fmt::format("{} v{}  |  Shadow Edition '+version+'", get_app_name(), get_app_version())')
+          edit('src/app/app.cpp','  initialize_color_spaces(pref);',
+          '''  // Respect a previously selected theme.
+            if (isGui() && !get_config_string("theme", "selected", "")[0] &&
+                !get_config_bool("shadow", "initialized", false)) {
+              pref.theme.selected("shadow-violet");
+              set_config_bool("shadow", "initialized", true);
+            }
+            initialize_color_spaces(pref);''')
+          edit('src/app/app.cpp','  extensions().executeInitActions();',
+          '''  extensions().executeInitActions();
+            // Plugin commands become available after the normal shortcut import.
+            if (isGui() && Commands::instance()->byId("ShadowSearch")) {
+              auto* keys = KeyboardShortcuts::instance();
+              const ui::Shortcut chord("Ctrl+Shift+P");
+              bool taken = false;
+              for (const auto& key : *keys) {
+                if (key->hasShortcut(chord)) {
+                  taken = true;
+                  break;
+                }
+              }
+              auto search = keys->command("ShadowSearch");
+              if (!taken && search && search->shortcuts().empty())
+                search->add(chord, KeySource::ExtensionDefined, *keys);
+            }''')
+          edit('data/pref.xml','    <section id="general">\n      <option id="language"',
+          '''    <section id="general">
+                <option id="shadow_dock" type="bool" default="true" />
+                <option id="language"''')
+          edit('src/app/ui/main_window.h','  Dock* m_customizableDock;',
+               '  Dock* m_customizableDock;\n  std::unique_ptr<Widget> m_shadowBar;')
+          main = 'src/app/ui/main_window.cpp'
+          edit(main, '#include "ui/app_state.h"', '''#include "ui/app_state.h"
+          #include "ui/box.h"
+          #include "ui/button.h"''')
+          edit(main, '  m_dock->dock(ui::CENTER, m_customizableDockPlaceholder.get());',
+          '''  m_dock->dock(ui::CENTER, m_customizableDockPlaceholder.get());
+            m_shadowBar = std::make_unique<ui::HBox>();
+            m_shadowBar->setId("shadow-tools");
+            auto addShadowButton = [this](const char* label, const char* id) {
+              auto* button = new ui::Button(label);
+              button->Click.connect([id] {
+                if (auto* cmd = Commands::instance()->byId(id))
+                  UIContext::instance()->executeCommandFromMenuOrShortcut(cmd);
+              });
+              m_shadowBar->addChild(button);
+            };
+            addShadowButton("Float", "ShadowPanel");
+            addShadowButton("Find", "ShadowSearch");
+            addShadowButton("Outline", "ShadowOutline");
+            addShadowButton("Shade", "ShadowShade");
+            addShadowButton("Tiles", "ShadowTiles");
+            addShadowButton("Rig", "ShadowRig");
+            addShadowButton("Play", "ShadowWalk");
+            addShadowButton("Godot", "ShadowGodot");
+            addShadowButton("Recent", "ShadowRecent");
+            addShadowButton("Setup", "ShadowSettings");
+            m_dock->dock(ui::BOTTOM, m_shadowBar.get());''')
+          edit(main, '  pref.general.showMenuBar.AfterChange.connect([this] { configureWorkspaceLayout(); });',
+          '''  pref.general.showMenuBar.AfterChange.connect([this] { configureWorkspaceLayout(); });
+            m_shadowBar->setVisible(pref.general.shadowDock());
+            pref.general.shadowDock.AfterChange.connect([this] { configureWorkspaceLayout(); });''')
+          edit(main,'  m_statusBar->setVisible(normal);',
+               '  m_statusBar->setVisible(normal);\n  m_shadowBar->setVisible(normal && pref.general.shadowDock());')
+
+          # Pixel-rounded highlight corners. Inactive rows and menu hit areas stay unchanged.
+          edit('src/app/ui/skin/skin_theme.cpp',
+               '  g->fillRect(bg, bounds);\n\n  // Draw an indicator for selected items',
+          '''  if (bg != colors.menuitemNormalFace() && bounds.w > 6*scale && bounds.h > 6*scale) {
+              g->fillRect(colors.menuitemNormalFace(), bounds);
+              g->fillRect(bg, gfx::Rect(bounds.x+2*scale, bounds.y, bounds.w-4*scale, bounds.h));
+              g->fillRect(bg, gfx::Rect(bounds.x+scale, bounds.y+scale, bounds.w-2*scale, bounds.h-2*scale));
+              g->fillRect(bg, gfx::Rect(bounds.x, bounds.y+2*scale, bounds.w, bounds.h-4*scale));
+            }
+            else {
+              g->fillRect(bg, bounds);
+            }
+
+            // Draw an indicator for selected items''')
+          tabs = 'src/app/ui/tabs.cpp'
+          edit(tabs, 'animationTime()', 'shadowEase(animationTime())',3)
+          edit(tabs, 'WidgetType Tabs::Type()', '''static double shadowEase(double t)
+          {
+            return t*t*(3.0-2.0*t);
+          }
+
+          WidgetType Tabs::Type()''')
+          edit(tabs,'ANI_ADDING_TAB_TICKS   5','ANI_ADDING_TAB_TICKS   8')
+          edit(tabs,'ANI_REORDER_TABS_TICKS 5','ANI_REORDER_TABS_TICKS 8')
+
+          # Make selectable local variants. Preserve the original dark theme, authors and license.
+          root = data / 'extensions'
+          base = root / 'aseprite-theme'
+          package = json.loads((base / 'package.json').read_text(encoding='utf-8'))
+          package.update(name='shadow-theme', displayName='Shadow Night',
+                         description='Shadow color variants adapted from Aseprite Default Dark by its credited authors. CC BY 4.0.')
+          choices=[]
+          for name, accent in {'Violet':'#bc9bff','Mint':'#67eabb','Ember':'#ff9d77','Ice':'#7acfff'}.items():
+              dst = root / 'shadow-theme' / name.lower()
+              shutil.copytree(base/'dark', dst)
+              if not (dst/'sheet.png').exists():
+                  raise RuntimeError('Missing dark theme sprite sheet')
+              tree=ET.parse(dst/'theme.xml')
+              tree.getroot().set('name','Shadow '+name)
+              mapping={'#2c2c30':'#242333','#333333':'#292839','#41444a':'#333248',
+                       '#202125':'#191925','#c0c0c0':'#e1dff2','#575b61':'#494660',
+                       '#e1b85f':accent,'#6e9adb':accent}
+              custom={k:accent for k in ('selected','menuitem_highlight_face','link_text',
+                       'workspace_link','tab_active_text','timeline_band_highlight','window_titlebar_text')}
+              custom.update(menuitem_highlight_text='#161524',menuitem_hot_text=accent,menuitem_hot_face='#37334e',
+                            selected_text='#181625',listitem_selected_text='#181625',filelist_selected_row_text='#181625',
+                            workspace='#1a1927',editor_face='#191821',timeline_active_text='#161524')
+              for item in tree.findall('./colors/color'):
+                  val=item.get('value','')
+                  item.set('value',custom.get(item.get('id'),mapping.get(val.lower(),val)))
+              tree.write(dst/'theme.xml',encoding='utf-8',xml_declaration=True)
+              choices.append({'path':'./'+name.lower(),'id':'shadow-'+name.lower(),'variant':name})
+          package['contributes']={'themes':choices}
+          (root/'shadow-theme/package.json').write_text(json.dumps(package,indent=2),encoding='utf-8')
+          (root/'shadow-theme/ATTRIBUTION.txt').write_text(
+              'Color variants of Aseprite Default Dark. Original authors and contributors are listed in package.json and theme.xml.\n'
+              'Source https://github.com/aseprite/aseprite/tree/main/data/extensions/aseprite-theme\n'
+              'CC BY 4.0 https://creativecommons.org/licenses/by/4.0/\n',encoding='utf-8')
+
+          # Windows icon container with four PNG frames plus the Linux window icons.
+          icons = data/'icons'
+          frames=[]
+          for size in (16,32,64,128):
+              path=assets/f'ase{size}.png'
+              blob=path.read_bytes()
+              assert blob.startswith(b'\x89PNG') and struct.unpack('>II',blob[16:24])==(size,size)
+              frames.append((size,blob))
+              shutil.copy2(path,icons/path.name)
+          offset=6+16*len(frames)
+          ico=struct.pack('<HHH',0,1,len(frames))
+          for n,blob in frames:
+              ico+=struct.pack('<BBBBHHII',n,n,0,0,1,32,len(blob),offset)
+              offset+=len(blob)
+          (icons/'ase.ico').write_bytes(ico+b''.join(blob for _,blob in frames))
+          dest=root/'shadow-pixel-tools'
+          dest.mkdir()
+          for file in ['package.json','logo.png','shadow.lua']:
+              shutil.copy2(ext/file,dest/file)
+          print('Prepared Aseprite with Shadow Edition',version)
+
+
+
+      - name: Set up MSVC x64 · ${{ inputs.tag }}
+        if: runner.os == 'Windows'
+        uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: x64
+
+      - name: Install Linux dependencies · ${{ inputs.tag }}
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            g++ clang cmake ninja-build unzip pkg-config xvfb xauth \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libgl1-mesa-dev libfontconfig1-dev libpixman-1-dev \
+            libfreetype6-dev libharfbuzz-dev zlib1g-dev
+
+      - name: Download matching Skia · ${{ inputs.tag }}
+        shell: python
+        run: |
+          import os, subprocess, zipfile
+          from pathlib import Path
+          system = os.environ["RUNNER_OS"]
+          skia = Path("source/laf/misc/skia-tag.txt").read_text().strip()
+          asset = f"Skia-{system}-Release-x64.zip"
+          url = f"https://github.com/aseprite/skia/releases/download/{skia}/{asset}"
+          print(f"Aseprite {os.environ['TAG']} · Skia {skia} · {asset}", flush=True)
+          subprocess.run(["curl", "-fsSL", "--retry", "4", "--retry-all-errors",
+                          "-o", "skia.zip", url], check=True)
+          if system == "Windows":
+              with zipfile.ZipFile("skia.zip") as archive:
+                  archive.extractall("skia")
+          else:
+              subprocess.run(["unzip", "-q", "skia.zip", "-d", "skia"], check=True)
+
+      - name: Compile Aseprite ${{ inputs.tag }} · ${{ matrix.os }} x64
+        shell: python
+        run: |
+          import os, subprocess
+          from pathlib import Path
+          windows = os.environ["RUNNER_OS"] == "Windows"
+          root = Path("skia").resolve()
+          libs = root / "out/Release-x64"
+          lib = libs / ("skia.lib" if windows else "libskia.a")
+          if not lib.is_file():
+              raise SystemExit(f"Missing Skia library at {lib}")
+          args = [
+              "cmake", "-S", "source", "-B", "build", "-G", "Ninja",
+              "-DCMAKE_BUILD_TYPE=Release", "-DUPDATE_VERSION_WITH_GIT=OFF",
+              "-DENABLE_SCRIPTING=ON", "-DENABLE_TESTS=OFF", "-DENABLE_CCACHE=OFF",
+              "-DLAF_BACKEND=skia", f"-DSKIA_DIR={root.as_posix()}",
+              f"-DSKIA_LIBRARY_DIR={libs.as_posix()}", f"-DSKIA_LIBRARY={lib.as_posix()}",
+          ]
+          if windows:
+              args += ["-DCMAKE_C_COMPILER=cl", "-DCMAKE_CXX_COMPILER=cl"]
+          else:
+              args += ["-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
+                       "-DCMAKE_CXX_FLAGS=-stdlib=libstdc++",
+                       "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libstdc++"]
+          subprocess.run(args, check=True)
+          header = Path("build/src/ver/generated_version.h").read_text()
+          if f'#define VERSION "{os.environ["VERSION"]}"' not in header:
+              raise SystemExit("Generated app version differs from the selected tag.")
+          subprocess.run(["cmake", "--build", "build", "--target", "aseprite",
+                          "--parallel", "2"], check=True)
+
+      - name: Verify Windows file properties · ${{ inputs.tag }}
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $info = (Get-Item -LiteralPath 'build/bin/aseprite.exe').VersionInfo
+          $parts = @($env:VERSION.Split('.'))
+          if ($parts.Count -eq 3) { $parts += '0' }
+          $file = $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart
+          $product = $info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart, $info.ProductPrivatePart
+          if ($info.FileVersion -ne $env:VERSION -or $info.ProductVersion -ne $env:VERSION -or
+              ($file -join '.') -ne ($parts -join '.') -or ($product -join '.') -ne ($parts -join '.')) {
+            throw "Windows file properties do not match $env:TAG"
+          }
+          Write-Host "File and product versions verified for Aseprite $env:TAG"
+
+      - name: Test and package Aseprite ${{ inputs.tag }} · ${{ matrix.os }} x64
+        id: package
+        shell: python
+        run: |
+          import hashlib, os, shutil, subprocess
+          from pathlib import Path
+          name, tag = os.environ["PACKAGE"], os.environ["TAG"]
+          system = os.environ["RUNNER_OS"]
+          windows = system == "Windows"
+          suffix = ".exe" if windows else ""
+          src = Path("build/bin")
+          folder = Path("dist") / name
+          folder.mkdir(parents=True)
+          exe = folder / (name + suffix)
+          shutil.copy2(src / ("aseprite" + suffix), exe)
+          shutil.copytree(src / "data", folder / "data", ignore=shutil.ignore_patterns(".git"))
+          for lib in src.glob("*.dll" if windows else "*.so*"):
+              if lib.is_file():
+                  shutil.copy2(lib, folder)
+          if not (folder / "data/strings/en.ini").is_file():
+              raise SystemExit("Missing Aseprite data files.")
+          shutil.copy2("source/EULA.txt", folder)
+          shutil.copy2("shadow/START.md", folder)
+          tools = folder / "data/extensions/shadow-pixel-tools"
+          if not (tools / "shadow.lua").is_file() or not (tools / "logo.png").is_file():
+              raise SystemExit("Shadow Tools missing from packaged editor.")
+          for variant in ("violet", "mint", "ice", "ember"):
+              if not (folder / "data/extensions/shadow-theme" / variant / "theme.xml").is_file():
+                  raise SystemExit("Theme variant not packaged: " + variant)
+
+          cmd = [str(exe.resolve()), "--version"]
+          if not windows:
+              exe.chmod(0o755)
+              cmd = ["xvfb-run", "-a"] + cmd
+          result = subprocess.run(cmd, text=True, capture_output=True, timeout=60)
+          print(result.stdout, result.stderr, sep="\n")
+          result.check_returncode()
+          if "Aseprite " + os.environ["VERSION"] not in result.stdout.splitlines():
+              raise SystemExit(f"Packaged executable did not report {tag}.")
+
+          # Verify the extension with the actual CLI from the packaged build.
+          test = Path("shadow/test.lua").resolve()
+          probe = cmd[:-1] + ["--batch", "--script", str(test)]
+          result = subprocess.run(probe, cwd=tools, text=True, capture_output=True, timeout=90)
+          print(result.stdout, result.stderr, sep="\n")
+          result.check_returncode()
+          if "SHADOW_TESTS_OK" not in result.stdout + result.stderr:
+              raise SystemExit("The in-editor Lua smoke test did not finish.")
+          commit = subprocess.check_output(["git", "-C", "source", "rev-parse", "HEAD"],
+                                           text=True).strip()
+          skia = Path("source/laf/misc/skia-tag.txt").read_text().strip()
+          details = (
+              f"Aseprite {tag} | {system} x64 | Shadow Edition 1.0.0 | Personal build\n"
+              f"Executable: {exe.name}\n"
+              f"Source: https://github.com/aseprite/aseprite/tree/{commit}\n"
+              f"Skia: {skia}\n"
+              f"Build: {os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
+              f"/actions/runs/{os.environ['GITHUB_RUN_ID']}\n"
+          )
+          (folder / "VERSION.txt").write_text(details, encoding="utf-8")
+          path = Path(shutil.make_archive(name, "zip" if windows else "gztar",
+                                          root_dir="dist", base_dir=name))
+          with path.open("rb") as archive:
+              digest = hashlib.file_digest(archive, "sha256").hexdigest()
+          print(details, path.name, digest, sep="\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print(f"archive={path.name}", file=out)
+              print(f"executable={exe.name}", file=out)
+              print(f"sha256={digest}", file=out)
+              print(f"commit={commit}", file=out)
+              print(f"skia={skia}", file=out)
+
+      # Upload the original ZIP or tar.gz directly, without another ZIP around it.
+      - name: Upload ${{ steps.package.outputs.archive }}
+        if: github.event.repository.private == true
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.package.outputs.archive }}
+          path: ${{ steps.package.outputs.archive }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+      - name: Build summary · Aseprite ${{ inputs.tag }} · ${{ matrix.os }} x64
+        shell: python
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          EXE: ${{ steps.package.outputs.executable }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+          COMMIT: ${{ steps.package.outputs.commit }}
+          SKIA: ${{ steps.package.outputs.skia }}
+          DOWNLOAD: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          import os
+          e = os.environ
+          with open(e["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              print(f"## Shadow 1.0.0 · Aseprite {e['TAG']} · {e['RUNNER_OS']} x64\n", file=out)
+              if e.get("DOWNLOAD"):
+                  print(f"[{e['ARCHIVE']}]({e['DOWNLOAD']})\n", file=out)
+                  print(f"Extract the whole archive and run `{e['EXE']}`.\n", file=out)
+              else:
+                  print("Build verified. Run in a private repository to save a personal download.\n", file=out)
+              print(f"Verified CLI version **{e['VERSION']}** · Skia {e['SKIA']}\n", file=out)
+              print(f"[Source {e['COMMIT'][:12]}](https://github.com/aseprite/aseprite/tree/{e['COMMIT']})\n", file=out)
+              print(f"SHA-256 `{e['SHA256']}`", file=out)

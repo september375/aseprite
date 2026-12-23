@@ -1,0 +1,1 @@
+{"animations":[{"name":"run","frames":[1,2,3,2]},{"name":"attack","frames":[3,2]}],"boxes":{"f1":[{"x":2,"y":3,"w":4,"h":4,"type":"collision"}],"f3":[{"x":6,"y":1,"w":8,"h":5,"type":"attack"}]}}

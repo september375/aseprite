@@ -1,81 +1,43 @@
-# Aseprite
+# Aseprite Shadow Edition 1.0.0
 
-[![build](https://github.com/aseprite/aseprite/actions/workflows/build.yml/badge.svg)](https://github.com/aseprite/aseprite/actions/workflows/build.yml)
-[![Translation Status](https://hosted.weblate.org/widget/aseprite/aseprite/svg-badge.svg)](https://hosted.weblate.org/engage/aseprite/)
-[![Discourse Community](https://img.shields.io/badge/discourse-community-brightgreen.svg?style=flat)](https://community.aseprite.org/)
-[![Discord Server](https://discordapp.com/api/guilds/324979738533822464/embed.png)](https://discord.gg/Yb2CeX8)
+An independent personal build based on Aseprite v1.3.18.7 for Windows x64 and Linux x64. The project contains extension code, a native source patcher and a build workflow. It contains no compiled Aseprite binary.
 
-## Introduction
+## Use the complete version
 
-**Aseprite** is a program to create animated sprites. Its main features are:
+1. In your own private GitHub repository, put the supplied Shadow YAML under the .github/workflows/ directory on the default branch. You can use an otherwise empty repository. Remove the old build workflow if you no longer want it listed.
+2. In Actions choose Shadow Edition, click Run workflow, select Windows x64, Linux x64 or Both and keep v1.3.18.7 for the checked source layout.
+3. After a successful run, open the summary and download the platform archive. It remains available for seven days. In public repositories, the upload step is disabled. Keep the personal builds private.
+4. Extract the whole folder and launch the versioned executable next to data. Linux uses a tar.gz archive to retain executable permissions. Use an X11 or XWayland desktop. The Ubuntu 24.04 build needs compatible system libraries.
+5. Choose View > Shadow Edition. Read START.md for all tools, settings and examples.
 
-* Sprites are composed of [layers &amp; frames](https://www.aseprite.org/docs/timeline/) as separated concepts.
-* Support for [color profiles](https://www.aseprite.org/docs/color-profile/) and different [color modes](https://www.aseprite.org/docs/color-mode/): RGBA, Indexed (palettes up to 256 colors), Grayscale.
-* [Animation facilities](https://www.aseprite.org/docs/animation/), with real-time [preview](https://www.aseprite.org/docs/preview-window/) and [onion skinning](https://www.aseprite.org/docs/onion-skinning/).
-* [Export/import](https://www.aseprite.org/docs/exporting/) animations to/from [sprite sheets](https://www.aseprite.org/docs/sprite-sheet/), GIF files, or sequence of PNG files (and FLC, FLI, JPG, BMP, PCX, TGA).
-* [Multiple editors](https://www.aseprite.org/docs/workspace/#drag-and-drop-tabs) support.
-* [Layer groups](https://imgur.com/x3OKkGj) for organizing your work, and [reference layers](https://twitter.com/aseprite/status/806889204601016325) for rotoscoping.
-* Pixel-art specific tools like [Pixel Perfect freehand mode](https://imgur.com/0fdlNau), [Shading ink](https://www.aseprite.org/docs/shading/), [Custom Brushes](https://twitter.com/aseprite/status/1196883990080344067), [Outlines](https://twitter.com/aseprite/status/1126548469865431041), [Wide Pixels](https://imgur.com/1yZKUcs), etc.
-* Other special drawing tools like [Pressure sensitivity](https://twitter.com/aseprite/status/1253770784708886533), [Symmetry Tool](https://twitter.com/aseprite/status/659709226747625472), [Stroke and Fill](https://imgur.com/7JZQ81o) selection, [Gradients](https://twitter.com/aseprite/status/1126549217856622597).
-* [Tiled mode](https://youtu.be/G_JeWBaxQIg) useful to draw patterns and textures.
-* [Transform multiple frames/layers](https://twitter.com/aseprite/status/1170007034651172866) at the same time.
-* [Lua scripting capabilities](https://www.aseprite.org/docs/scripting/).
-* [CLI - Command Line Interface](https://www.aseprite.org/docs/cli/) to automatize tasks.
-* [Quick Reference / Cheat Sheet](https://www.aseprite.org/quickref/) keyboard shortcuts ([customizable keys](https://imgur.com/rvAUxyF) and [mouse wheel](https://imgur.com/oNqFqVb)).
-* [Reopen closed files](https://twitter.com/aseprite/status/1202641475256881153) and [recover data](https://www.aseprite.org/docs/data-recovery/) in case of crash.
-* Undo/Redo for every operation and support for [non-linear undo](https://imgur.com/9I42fZK).
-* [More features &amp; tips](https://twitter.com/aseprite/status/1124442198651678720)
+The workflow includes the complete patcher, scripts, guide and icon data. The build runner checks out the requested upstream source tag and submodules. It builds with MSVC or Clang, Ninja and the version of Skia named by that checkout. It verifies the CLI version, Windows version properties, required packaged files and Lua smoke tests. Other upstream tags may have a different source layout. If a patch location changes, the workflow stops with an explanatory error.
 
-## Issues
+## Try the extension on an existing copy
 
-There is a list of
-[Known Issues](https://github.com/aseprite/aseprite/issues) (things
-to be fixed or that aren't yet implemented).
+Use Edit > Preferences > Extensions > Add Extension and choose the .aseprite-extension file. Restart Aseprite, then open View > Shadow Edition > Float tools. Use Aseprite v1.3.18.7 with scripting enabled. You can bind the command palette in Edit > Keyboard Shortcuts. The installable extension includes the floating panel, buttons, launch card, local history, settings, game and animation tools. The native build adds the dock, keyboard shortcut registration, theme variants, rounded menu highlights, eased tabs, app icon and edition labels. Remove the standalone copy before switching to the custom build if you use the same profile.
 
-If you found a bug or have a new idea/feature for the program,
-[you can report them](https://github.com/aseprite/aseprite/issues/new).
+## Work on the source
 
-## Support
+- Edit the numbered Lua files. The packager concatenates them in lexical order.
+- Edit ShadowHitboxes.gd for the Godot companion. The packager embeds a copy so it can be exported directly from the Game tab.
+- The build directory holds the native patcher, base Actions template and PNG icon sizes. The patcher is meant for a fresh disposable checkout. It edits that checkout in place and verifies the expected source layout first at each change. Do not run it on your working tree.
+- Run python3 assemble.py from this directory with Python 3.10 or newer. It rebuilds extension/shadow.lua, the installable extension and the self-contained workflow in out.
+- The bundled workflow is the generated file. The template by itself builds a standard editor without the additions.
 
-You can ask for help in:
+## Verification
 
-* [Aseprite Community](https://community.aseprite.org/)
-* [Aseprite Discord Server](https://discord.gg/Yb2CeX8)
-* Official support: [support@aseprite.org](mailto:support@aseprite.org)
-* Social networks and community-driven places:
-  [Twitter](https://twitter.com/aseprite/),
-  [Facebook](https://facebook.com/aseprite/),
-  [YouTube](https://www.youtube.com/user/aseprite),
-  [Instagram](https://www.instagram.com/aseprite/).
+After running the packager, enter extension/ and use texlua ../tests/run.lua and texlua ../tests/ui.lua for the offline checks. These use a simulated Aseprite host and canvas. The workflow additionally launches the actual packaged editor in batch mode and runs tests/core.lua.
 
-## Credits
+From the project root, run texlua tests/godot.lua, copy ShadowHitboxes.gd into tests/godot/, then run the following in a terminal with Godot 4 available.
 
-Aseprite was originally created by [David Capello](https://davidcapello.com/)
-and is now being developed and maintained by [Igara Studio](https://igara.com/)
-and contributors.
+    godot --headless --path tests/godot --import
+    godot --headless --path tests/godot --script check.gd
+    godot --headless --path tests/godot --script boxes.gd
 
-Check the [AUTHORS](AUTHORS.md) file for details about the active team
-of developers working on Aseprite.
+The supplied tests use a small synthetic sheet. They check atlas coordinates, tag ordering, timing, loop settings, hitbox positions, flips and activation changes.
 
-## License
+## Scope
 
-This program is distributed under three different licenses:
+The procedural drawing and animation tools use deterministic pixel algorithms. The rig is a rigid layer hierarchy with two endpoint poses. The playtest room is a keyboard-driven preview with simple obstacle collision. The Godot export is an atlas, SpriteFrames and sidecar data. Follow START.md to export the helper and connect the Area2D sensors. Performance on individual computers and native UI behavior require testing on the intended desktop.
 
-1. Source code and official releases/binaries are distributed under
-   our [End-User License Agreement for Aseprite (EULA)](EULA.txt). Please check
-   that there are [modules/libraries in the source code](src/README.md) that
-   are distributed under the MIT license
-   (e.g. [laf](https://github.com/aseprite/laf),
-   [clip](https://github.com/aseprite/clip),
-   [undo](https://github.com/aseprite/undo),
-   [observable](https://github.com/aseprite/observable),
-   [ui](src/ui), etc.).
-2. You can request a special
-   [educational license](https://www.aseprite.org/faq/#is-there-an-educational-license)
-   in case you are a teacher in an educational institution and want to
-   use Aseprite in your classroom (in-situ).
-3. Steam releases are distributed under the terms of the
-   [Steam Subscriber Agreement](http://store.steampowered.com/subscriber_agreement/).
-
-You can get more information about Aseprite license in the
-[FAQ](https://www.aseprite.org/faq/#licensing-&-commercial).
+Aseprite retains its original EULA and credits. The workflow adapts the bundled Default Dark theme locally and includes the upstream author credits and CC BY 4.0 attribution. Shadow Edition is an independent project.
